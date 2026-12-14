@@ -24,12 +24,15 @@
 # Targets included in read-only aggregation (rvocs itself included)
 ALL_TARGETS="rvocs tt-host tt-stack therock"
 
-# directory alias -> canonical id
+# directory alias -> canonical id. `tt` (or `tenstorrent`) names the whole
+# vendor repository and expands to BOTH parts: the host dependencies and the
+# image, so a single --target tt covers doctor checks, install and builds.
 normalize_target() {
   case "$1" in
     rvocs|rvocs-main|main|self)                      echo rvocs ;;
     tt-host|host|boot)                               echo tt-host ;;
-    tt-stack|stack|tenstorrent|tt|tt-metal|ttnn)     echo tt-stack ;;
+    tt-stack|stack|tt-metal|ttnn)                    echo tt-stack ;;
+    tt|tenstorrent)                                  echo "tt-host tt-stack" ;;
     therock|amd|amd-the-rock|amd-hcs|rocm)           echo therock ;;
     *) return 1 ;;
   esac

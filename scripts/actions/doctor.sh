@@ -43,6 +43,48 @@ os_pretty_name() {
 
 printf '\n\033[1mQuickstart environment check\033[0m  arch=%s  os=%s\n' "$ARCH" "$( (. /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown}") || uname -s)"
 
+# ---------------------------------------------------------------- accelerator scope
+# One accelerator family per host. An explicit --target scopes every check to
+# that stack; a bare --doctor (which defaults to all targets) infers the scope
+# from the hardware present, so an AMD host is not shown Tenstorrent items and
+# vice versa. --target all is the escape hatch that checks everything.
+tt_card=0; amd_card=0
+have_cmd lspci && lspci 2>/dev/null | grep -qi tenstorrent && tt_card=1
+if [ -e /dev/kfd ] || ls /dev/dri/renderD* >/dev/null 2>&1 \
+   || { have_cmd lspci && lspci 2>/dev/null | grep -qiE 'vga.*(amd/ati|advanced micro)'; }; then
+  amd_card=1
+fi
+
+TT_SCOPE=0; AMD_SCOPE=0
+for t in $TARGETS; do
+  case "$t" in
+    tt-host|tt-stack) TT_SCOPE=1 ;;
+    therock)          AMD_SCOPE=1 ;;
+  esac
+done
+if [ "${RVOCS_TARGETS_EXPLICIT:-0}" != 1 ] && [ "$TT_SCOPE" = 1 ] && [ "$AMD_SCOPE" = 1 ]; then
+  # bare run: infer from the hardware instead of checking both stacks
+  TT_SCOPE="$tt_card"; AMD_SCOPE="$amd_card"
+fi
+
+if [ "${RVOCS_TARGETS_EXPLICIT:-0}" = 1 ]; then
+  CHECK_TARGETS="$TARGETS"
+else
+  CHECK_TARGETS=""
+  [ "$TT_SCOPE" = 1 ] && CHECK_TARGETS="tt-host tt-stack"
+  [ "$AMD_SCOPE" = 1 ] && CHECK_TARGETS="${CHECK_TARGETS:+$CHECK_TARGETS }therock"
+  [ -z "$CHECK_TARGETS" ] && CHECK_TARGETS="$TARGETS"
+fi
+
+scope_txt=""
+[ "$TT_SCOPE" = 1 ] && scope_txt="${scope_txt:+$scope_txt }tenstorrent"
+[ "$AMD_SCOPE" = 1 ] && scope_txt="${scope_txt:+$scope_txt }amd"
+if [ "${RVOCS_TARGETS_EXPLICIT:-0}" = 1 ]; then
+  info "accelerator scope" "${scope_txt:-common only} (explicit --target; --target all checks everything)"
+else
+  info "accelerator scope" "${scope_txt:-common only} (inferred from the hardware; --target <t> overrides, --target all checks everything)"
+fi
+
 # ---------------------------------------------------------------- 1. platform
 echo
 echo "[1/6] Platform and OS"
@@ -67,7 +109,7 @@ info "kernel" "$kernel"
 
 # amdgpu on riscv64 is broken before 7.0.0-31-generic: too old a kernel makes the
 # AMD stack unusable, so this is a blocking FAIL rather than a warning.
-if [ "$ARCH" = riscv64 ]; then
+if [ "$ARCH" = riscv64 ] && [ "$AMD_SCOPE" = 1 ]; then
   min_kernel="${RVOCS_MIN_KERNEL_RISCV64:-7.0.0-31-generic}"
   if kernel_ge "$kernel" "$min_kernel"; then
     pass "kernel (amdgpu)" "$kernel >= $min_kernel"
@@ -88,7 +130,7 @@ fi
 
 glibc=$(ldd --version 2>/dev/null | head -n1 | grep -oE '[0-9]+\.[0-9]+' | head -n1 || true)
 glibc=${glibc:-0.0}
-if [ "$ARCH" = riscv64 ]; then
+if [ "$ARCH" = riscv64 ] && [ "$TT_SCOPE" = 1 ]; then
   if ver_ge "$glibc" "2.38"; then
     pass "glibc (SFPI prebuilt)" "$glibc >= 2.38"
   else
@@ -119,23 +161,29 @@ else
 fi
 
 have_cmd sudo && pass "sudo" "available" || note "sudo" "not installed: --install needs sudo"
-have_cmd git-lfs && pass "git-lfs" "available" || note "git-lfs" "not installed: some TheRock components ship large files over LFS"
+if [ "$AMD_SCOPE" = 1 ]; then
+  have_cmd git-lfs && pass "git-lfs" "available" || note "git-lfs" "not installed: some TheRock components ship large files over LFS"
+fi
 
 if [ "$ARCH" = riscv64 ]; then
-  # quirk: a vendor-customized rustc host triple (e.g. riscv64a23-unknown-linux-gnu)
-  # makes target-lexicon 0.12 fail, so pyluwen / maturin builds panic
-  if have_cmd rustc; then
-    rt=$(rustc -vV 2>/dev/null | awk '/^host:/{print $2}')
-    case "$rt" in
-      riscv64gc-unknown-linux-gnu|x86_64-unknown-linux-gnu) pass "rustc host" "$rt" ;;
-      *) note "rustc host quirk" "vendor triple $rt: abi3 wheel builds panic (Invalid target name); put the rustup toolchain first in PATH" ;;
-    esac
-    have_cmd rustup && pass "rustup" "$(rustup --version 2>/dev/null | head -n1)" || note "rustup" "not installed: rustup is the easy way to get the official riscv64gc toolchain"
-  else
-    note "rustc" "not installed: only needed for tt-host's pyluwen/abi3 builds"
+  if [ "$TT_SCOPE" = 1 ]; then
+    # quirk: a vendor-customized rustc host triple (e.g. riscv64a23-unknown-linux-gnu)
+    # makes target-lexicon 0.12 fail, so pyluwen / maturin builds panic
+    if have_cmd rustc; then
+      rt=$(rustc -vV 2>/dev/null | awk '/^host:/{print $2}')
+      case "$rt" in
+        riscv64gc-unknown-linux-gnu|x86_64-unknown-linux-gnu) pass "rustc host" "$rt" ;;
+        *) info "rustc host quirk" "vendor triple $rt: abi3 wheel builds panic (Invalid target name); put the rustup toolchain first in PATH" ;;
+      esac
+      have_cmd rustup && pass "rustup" "$(rustup --version 2>/dev/null | head -n1)" || info "rustup" "not installed: only the tt-host abi3 wheels need it (rustup gives the official riscv64gc toolchain)"
+    else
+      info "rustc" "not installed: only needed for tt-host's pyluwen/abi3 wheel builds"
+    fi
   fi
-  have_cmd gfortran && pass "gfortran" "$(gfortran --version | head -n1)" || note "gfortran" "missing: needed for TheRock source builds (symlink gfortran-15 to /usr/local/bin/gfortran)"
-  have_cmd patchelf && pass "patchelf" "$(patchelf --version 2>/dev/null)" || note "patchelf" "missing: TheRock kpack unpacking needs a patched patchelf (see docs/QUIRKS.md)"
+  if [ "$AMD_SCOPE" = 1 ]; then
+    have_cmd gfortran && pass "gfortran" "$(gfortran --version | head -n1)" || note "gfortran" "missing: needed for TheRock source builds (symlink gfortran-15 to /usr/local/bin/gfortran)"
+    have_cmd patchelf && pass "patchelf" "$(patchelf --version 2>/dev/null)" || note "patchelf" "missing: TheRock kpack unpacking needs a patched patchelf (see docs/QUIRKS.md)"
+  fi
 else
   pass "gfortran/patchelf" "not needed outside riscv64"
 fi
@@ -143,22 +191,32 @@ fi
 # ---------------------------------------------------------------- 3. disk
 echo
 echo "[3/6] Disk and memory"
-case "$ARCH" in
-  riscv64) need="$DISK_MIN_RISCV64" ;;
-  *)       need="$DISK_MIN_X86_64" ;;
-esac
+if [ "$AMD_SCOPE" = 1 ]; then
+  case "$ARCH" in
+    riscv64) need="$DISK_MIN_RISCV64" ;;
+    *)       need="$DISK_MIN_X86_64" ;;
+  esac
+  want_txt="TheRock source builds want ~${need} GB"
+else
+  need=40    # Tenstorrent-only: image layers + tt-host bundle + workdir
+  want_txt="Tenstorrent images/workdir want ~${need} GB"
+fi
 avail=$(df -Pk "$REPO_ROOT" 2>/dev/null | awk 'NR==2 {print int($4/1048576)}' || echo 0)
 if [ "${avail:-0}" -ge "$need" ]; then
   pass "disk free" "${avail} GB >= watermark ${need} GB"
+elif [ "${avail:-0}" -ge 32 ]; then
+  # enough for pulling/building images or a tt-host bundle; only TheRock source
+  # builds need the full watermark, so this is not a blocking-scenario WARN.
+  info "disk free" "${avail} GB (fine for images/tt-host; ${want_txt})"
 else
-  note "disk free" "${avail} GB < watermark ${need} GB (TheRock sources+build ~200 GB; Tenstorrent-only is much smaller)"
+  note "disk free" "${avail} GB: too low for images/builds (<32 GB); ${want_txt}"
 fi
 mem=$(awk '/^MemTotal:/{printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 0)
 if [ "${mem:-0}" -ge 32 ]; then pass "memory" "${mem} GB"; else note "memory" "${mem} GB: TheRock linking uses 4-8 GB per job, lower --jobs"; fi
 # ---------------------------------------------------------------- 4. sub-repos
 echo
 echo "[4/6] Sub-repositories"
-for t in $TARGETS; do
+for t in $CHECK_TARGETS; do
   [ "$t" = rvocs ] && continue
   if ! d=$(repo_dir "$t" 2>/dev/null); then
     note "$t" "not found (candidate dirs: $SIBLINGS_DIR/{$(repo_dirs_for "$t" | tr ' ' ',')}; or set $(repo_env_var "$t"))"
@@ -181,33 +239,109 @@ for t in $TARGETS; do
   subs=$(git -C "$d" submodule status 2>/dev/null | wc -l | tr -d ' ') || subs=0
   miss=$(git -C "$d" submodule status 2>/dev/null | grep -c '^-') || miss=0
   if [ "${subs:-0}" -gt 0 ] && [ "${miss:-0}" -gt 0 ]; then
-    note "$t submodules" "${miss}/${subs} uninitialized (git submodule update --init, or let build.sh's fetch stage do it)"
+    # by design: sources are not in the repo, the build's fetch stage initializes
+    # them, so this is informational rather than an action item.
+    info "$t submodules" "${miss}/${subs} uninitialized (initialized by the build fetch stage)"
   fi
 done
 
 # ---------------------------------------------------------------- 5. devices
 echo
 echo "[5/6] Accelerators and device nodes"
-tt_devs=$(ls -d /dev/tenstorrent* 2>/dev/null | tr '\n' ' ') || tt_devs=""
-if [ -n "$tt_devs" ]; then
-  pass "Tenstorrent devices" "$tt_devs"
-  kmd=$(modinfo tenstorrent 2>/dev/null | awk '/^version:/{print $2}' || true)
-  [ -n "$kmd" ] && pass "tt-kmd version" "$kmd" || note "tt-kmd version" "cannot read it (modinfo unavailable or the tenstorrent module is not loaded)"
-else
-  note "Tenstorrent devices" "no /dev/tenstorrent (normal on a card-less host; on a card host run --target tt-host --install first)"
+if [ "$TT_SCOPE" = 1 ]; then
+  # Host dependency package state: the driver/tools come from the tt-deps .deb.
+  # uninstall.sh keeps the dpkg registration while removing the system state, so
+  # package and device nodes have to be checked separately and cross-checked.
+  tt_pkg=""
+  if have_cmd dpkg-query; then
+    tt_pkg=$(dpkg-query -W -f='${Version}' tt-deps 2>/dev/null || true)
+  elif have_cmd rpm; then
+    tt_pkg=$(rpm -q --qf '%{VERSION}-%{RELEASE}' tt-deps 2>/dev/null || true)
+  fi
+  tt_tree=0; [ -d /opt/tt-deps ] && tt_tree=1
+
+  tt_devs=$(ls -d /dev/tenstorrent* 2>/dev/null | tr '\n' ' ') || tt_devs=""
+  if [ -n "$tt_pkg" ]; then
+    pass "tt-deps package" "$tt_pkg"
+  elif [ "$tt_tree" = 1 ]; then
+    note "tt-deps package" "/opt/tt-deps present but the package is not registered (installed outside apt, or purged): reinstall with ./rvocs.sh --target tt-host --install"
+  elif [ "$tt_card" = 1 ] || [ -n "$tt_devs" ]; then
+    note "tt-deps package" "not installed but Tenstorrent hardware is present: run ./rvocs.sh --target tt-host --install"
+  else
+    info "tt-deps package" "not installed (no Tenstorrent card on this host)"
+  fi
+
+  if [ -n "$tt_devs" ]; then
+    pass "Tenstorrent devices" "$tt_devs"
+    kmd=$(modinfo tenstorrent 2>/dev/null | awk '/^version:/{print $2}' || true)
+    [ -n "$kmd" ] && pass "tt-kmd version" "$kmd" || info "tt-kmd version" "cannot read it (modinfo unavailable or the tenstorrent module is not loaded)"
+    [ -z "$tt_pkg" ] && note "tt-deps consistency" "device nodes exist but the tt-deps package is not registered (driver installed outside the package?)"
+  elif [ -n "$tt_pkg" ]; then
+    note "Tenstorrent devices" "tt-deps is installed but no /dev/tenstorrent: driver not loaded, or uninstall.sh removed the system state (re-run ./rvocs.sh --target tt-host --install)"
+  elif [ "$tt_card" = 1 ]; then
+    note "Tenstorrent devices" "card present but no /dev/tenstorrent: run ./rvocs.sh --target tt-host --install"
+  else
+    info "Tenstorrent devices" "no Tenstorrent card on this host (nothing to install)"
+  fi
 fi
 
-if [ -e /dev/kfd ] && ls /dev/dri/renderD* >/dev/null 2>&1; then
-  pass "AMD devices" "/dev/kfd $(ls /dev/dri/renderD* 2>/dev/null | tr '\n' ' ')"
-  grp_ok=0
-  for g in render video; do id -nG 2>/dev/null | tr ' ' '\n' | grep -qx "$g" && grp_ok=$((grp_ok+1)); done
-  if [ "$grp_ok" = 2 ]; then pass "user groups" "render + video"; else note "user groups" "render/video missing (deploy needs --group-add render --group-add video, or add the user to the groups)"; fi
-else
-  note "AMD devices" "no /dev/kfd or /dev/dri/renderD* (normal without a card or before the driver loads)"
+if [ "$AMD_SCOPE" = 1 ]; then
+  if [ -e /dev/kfd ] && ls /dev/dri/renderD* >/dev/null 2>&1; then
+    pass "AMD devices" "/dev/kfd $(ls /dev/dri/renderD* 2>/dev/null | tr '\n' ' ')"
+    # Membership lives in the group database; a shell that predates the usermod
+    # keeps its old group set until re-login, so check the DB and treat a pending
+    # re-login as PASS (it is configured, just not yet in this shell).
+    grp_db=""; grp_live=""
+    for g in render video; do
+      id -nG "$USER" 2>/dev/null | tr ' ' '\n' | grep -qx "$g" || grp_db="$grp_db $g"
+      id -nG 2>/dev/null         | tr ' ' '\n' | grep -qx "$g" || grp_live="$grp_live $g"
+    done
+    if [ -z "$grp_db" ] && [ -z "$grp_live" ]; then
+      pass "user groups" "render + video"
+    elif [ -z "$grp_db" ]; then
+      pass "user groups" "render + video (configured; re-login to apply to this shell)"
+    else
+      note "user groups" "missing:${grp_db} -- run ./rvocs.sh --prepare (adds them) or add the user to the groups"
+    fi
+  elif [ "$amd_card" = 1 ]; then
+    note "AMD devices" "card present but no /dev/kfd, /dev/dri/renderD*: amdgpu/amdkfd not loaded (kernel >= 7.0.0-31-generic, then ./rvocs.sh --prepare)"
+  else
+    info "AMD devices" "no AMD card on this host (nothing to install)"
+  fi
+
+  # Kernel patch delivery state: rvocs-kfd-p2p-follow plus the per-ABI module
+  # for the running kernel. This is what makes direct P2P links appear in KFD.
+  follow=""
+  if have_cmd dpkg-query; then
+    follow=$(dpkg-query -W -f='${Version}' rvocs-kfd-p2p-follow 2>/dev/null || true)
+  elif have_cmd rpm; then
+    follow=$(rpm -q --qf '%{VERSION}-%{RELEASE}' rvocs-kfd-p2p-follow 2>/dev/null || true)
+  fi
+  if [ -n "$follow" ]; then
+    pass "rvocs-kernel patch" "follow $follow"
+    mod_path=$(modinfo -n amdgpu 2>/dev/null || true)
+    case "$mod_path" in
+      */updates/*) pass "amdgpu module" "updates/ (patched module resolves for $(uname -r))" ;;
+      "")          info "amdgpu module" "not loaded (modinfo unavailable or amdgpu is not loaded)" ;;
+      *)           note "amdgpu module" "in-tree ($mod_path): patched module not installed for $(uname -r) -- apt install rvocs-kfd-p2p-modules-$(uname -r), then reboot" ;;
+    esac
+  elif [ "$amd_card" = 1 ] || [ -e /dev/kfd ]; then
+    note "rvocs-kernel patch" "not installed: R9700 direct P2P links need it -- run ./rvocs.sh --prepare"
+  else
+    info "rvocs-kernel patch" "not installed (no AMD card on this host)"
+  fi
 fi
 
-hp=$(awk '/^HugePages_Total/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
-if [ "${hp:-0}" -gt 0 ]; then pass "1G hugepages" "${hp} pages"; else note "1G hugepages" "0 pages (Tenstorrent containers need /dev/hugepages-1G; use tt-host's hugepages-setup)"; fi
+if [ "$TT_SCOPE" = 1 ]; then
+  hp=$(awk '/^HugePages_Total/{print $2}' /proc/meminfo 2>/dev/null || echo 0)
+  if [ "${hp:-0}" -gt 0 ]; then
+    pass "1G hugepages" "${hp} pages"
+  elif [ "$tt_card" = 1 ]; then
+    note "1G hugepages" "0 pages: Tenstorrent containers need /dev/hugepages-1G (tt-host --install sets it up)"
+  else
+    info "1G hugepages" "0 pages (only Tenstorrent containers need them)"
+  fi
+fi
 
 # ---------------------------------------------------------------- 6. network
 echo
@@ -215,7 +349,8 @@ echo "[6/6] Network and mirrors"
 if curl -fsSI -m 8 https://github.com >/dev/null 2>&1; then
   pass "github.com" "direct access works (--proxy direct or auto will pick direct)"
 else
-  note "github.com" "direct access blocked -> use --proxy cn (gh-proxy + Tsinghua PyPI/Rust)"
+  # not an action item: --proxy auto already selects the mirror mode for builds
+  info "github.com" "direct access blocked; --proxy auto/cn uses gh-proxy + Tsinghua mirrors"
 fi
 
 # ---------------------------------------------------------------- summary
@@ -237,16 +372,26 @@ fi
 echo
 a=$(arch_short "$ARCH")
 echo "Next steps (pick what you need):"
-echo "  1) host dependencies (driver/tools/hugepages):"
-echo "       ./rvocs.sh --target tt-host --arch $a --install"
-echo "  2) pull a ready-made image:"
-echo "       ./rvocs.sh --target tt-stack --arch $a --download"
-echo "       ./rvocs.sh --target therock      --arch $a --download"
-echo "  3) build from source (long running; use nohup/tmux):"
-echo "       ./rvocs.sh --target tt-stack --arch $a --build"
-echo "       ./rvocs.sh --target therock      --arch $a --build"
-echo "  4) start the service (--deploy is not exposed yet):"
+n=1
+item() { printf '  %d) %s\n' "$n" "$1"; n=$((n+1)); }
+item "one-shot environment preconfiguration (docker + tools + kernel patch):"
+echo "       ./rvocs.sh --prepare --mode deploy    # to run published images"
+echo "       ./rvocs.sh --prepare --mode source    # + build toolchain, to build images"
+if [ "$TT_SCOPE" = 1 ]; then
+  item "host dependencies (driver/tools/hugepages):"
+  echo "       ./rvocs.sh --target tt-host --arch $a --install"
+fi
+if [ "$TT_SCOPE" = 1 ] || [ "$AMD_SCOPE" = 1 ]; then
+  item "pull a ready-made image:"
+  if [ "$TT_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target tt-stack --arch $a --download"; fi
+  if [ "$AMD_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target therock      --arch $a --download"; fi
+  item "build from source (long running; use nohup/tmux):"
+  if [ "$TT_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target tt-stack --arch $a --build"; fi
+  if [ "$AMD_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target therock      --arch $a --build"; fi
+fi
+item "start the service (--deploy is not exposed yet):"
 echo "       see the docker run example in the rvocs-hcs-* README"
-echo "  5) published artifacts / vendor repos:"
+item "published artifacts / vendor repos:"
 echo "       ./rvocs.sh --list-releases"
-echo "       ./rvocs.sh --target tt-stack --clone"
+if [ "$TT_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target tt-stack --clone"; fi
+if [ "$AMD_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target therock --clone"; fi

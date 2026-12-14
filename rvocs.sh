@@ -14,6 +14,8 @@
 #   --doctor           environment self-check: host conditions, known quirks and
 #                      the commands to run next
 #   --install          install host dependencies (tt-kmd / tt-smi / hugepages / udev)
+#   --prepare          one-shot host prerequisite install (docker, tools,
+#                      toolchain, rvocs-kernel kernel patch, device access)
 #   --download [tag]   download the newest published artifact for the target from
 #                      RELEASES.list; with an explicit tag, pull that image
 #   --build            build from source (image or host bundle)
@@ -21,7 +23,10 @@
 #
 # Targets (--target; multiple separated by / or ,):
 #   tt-host    host dependencies (tt-kmd / tt-smi / tt-flash / tt-topology / hugepages)
-#   tt-stack   TT-Metal + vLLM inference image (aliases: tenstorrent, tt)
+#   tt-stack   TT-Metal + vLLM inference image (aliases: stack)
+#   tt         the whole Tenstorrent repository = tt-host + tt-stack; aggregate
+#              actions only (doctor / prepare / version / list-releases / clone);
+#              --install / --build / --download need the part explicitly
 #   therock    ROCm/TheRock + vLLM inference image (aliases: amd, rocm)
 #   rvocs      this repository itself (version / doctor only)
 #   all        all of the above
@@ -34,6 +39,10 @@
 #   --stage <stage>             forwarded to the sub-repo build (e.g. image / prep)
 #   --proxy cn|direct|auto      network mode (default auto)
 #   --workdir <dir>             work directory (default ./work)
+#   --mode deploy|source        prepare scope: deploy (run published images) or
+#                               source (also install the build toolchain)
+#   --only <layer>              prepare a single layer (base|container|toolchain|
+#                               accelerator|device-access)
 #   -h, --help                  show this help
 #   -- <args...>                pass through to the sub-repo script
 #
@@ -42,7 +51,10 @@
 #   ./rvocs.sh --list-releases
 #   ./rvocs.sh --target amd --list-releases
 #   ./rvocs.sh --target therock --clone
+#   ./rvocs.sh --target tt --doctor
 #   ./rvocs.sh --target tt-host --arch riscv --install
+#   ./rvocs.sh --prepare --mode deploy
+#   ./rvocs.sh --prepare --mode source
 #   ./rvocs.sh --target tt-stack --arch riscv --download
 #   ./rvocs.sh --target tt-stack --arch riscv --build
 #   ./rvocs.sh --target tt-stack/therock --version
@@ -78,6 +90,8 @@ while [ $# -gt 0 ]; do
     --stage)         STAGE="${2:?--stage requires an argument}"; shift 2 ;;
     --proxy)         PROXY_MODE="${2:?--proxy requires an argument}"; shift 2 ;;
     --workdir)       WORK_DIR="${2:?--workdir requires an argument}"; shift 2; LOG_DIR="$WORK_DIR/logs" ;;
+    --mode)          PREPARE_MODE="${2:?--mode requires an argument}"; shift 2 ;;
+    --only)          PREPARE_ONLY="${2:?--only requires an argument}"; shift 2 ;;
     --list-targets)  ACTION=list-targets; shift ;;
     --list-releases) ACTION=list-releases; shift ;;
     --clone)         ACTION=clone; shift ;;
@@ -86,7 +100,7 @@ while [ $# -gt 0 ]; do
                      ACTION=download; shift
                      # optional positional tag: --download rvocs-vllm-tt-amd64:v0.1.0
                      if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then DOWNLOAD_REF="$1"; shift; fi ;;
-    --version|--doctor|--install|--build)
+    --version|--doctor|--install|--prepare|--build)
                      [ -n "$ACTION" ] && die "only one action allowed (already --$ACTION, got $1)"
                      ACTION="${1#--}"; shift ;;
     -h|--help)       usage ;;
@@ -116,10 +130,14 @@ fi
 # ---------------------------------------------------------------- target parsing
 TARGETS=""
 add_target() {
-  local t="$1" norm
+  # normalize_target may expand a group alias to several canonical ids
+  # (tt -> "tt-host tt-stack"), so add and dedup word by word.
+  local t="$1" norm n
   norm=$(normalize_target "$t") || die "unknown target: $t (see --list-targets)"
-  case " $TARGETS " in *" $norm "*) return 0 ;; esac
-  TARGETS="${TARGETS:+$TARGETS }$norm"
+  for n in $norm; do
+    case " $TARGETS " in *" $n "*) continue ;; esac
+    TARGETS="${TARGETS:+$TARGETS }$n"
+  done
 }
 
 if [ -n "$TARGETS_RAW" ]; then
@@ -127,6 +145,25 @@ if [ -n "$TARGETS_RAW" ]; then
     all) for t in $ALL_TARGETS; do add_target "$t"; done ;;
     *)
       for t in $(printf '%s' "$TARGETS_RAW" | tr '/,' '  '); do add_target "$t"; done ;;
+  esac
+fi
+# did the user pick the targets explicitly? doctor uses this to decide between
+# "honor the given scope" and "infer the scope from the hardware present"
+RVOCS_TARGETS_EXPLICIT="$([ -n "$TARGETS_RAW" ] && echo 1 || echo 0)"
+
+# `tt` (or `tenstorrent`) names the whole vendor repository and only makes sense
+# for aggregate actions; --install / --build / --download operate on one part
+# and must be told which one.
+if [ -n "$TARGETS_RAW" ] && [ "$ACTION" != "" ]; then
+  case "$ACTION" in
+    install|build|download)
+      for _t in $(printf '%s' "$TARGETS_RAW" | tr '/,' '  '); do
+        case "$_t" in
+          tt|tenstorrent) die "target 'tt' covers the whole Tenstorrent repository and is for aggregate actions only (doctor / prepare / version / list-releases / clone).
+       for --$ACTION pick the part explicitly: --target tt-host (host dependencies) or --target tt-stack (image)" ;;
+        esac
+      done
+      ;;
   esac
 fi
 
@@ -137,6 +174,9 @@ case "$ACTION" in
     [ -n "$TARGETS" ] || TARGETS="rvocs" ;;
   doctor|list-targets|list-releases|clone)
     [ -n "$TARGETS" ] || TARGETS="$ALL_TARGETS" ;;
+  prepare)
+    # cross-target host prep; --target only biases the accelerator layer
+    : ;;
   download)
     # an explicit tag needs no target; otherwise require one
     if [ -n "${DOWNLOAD_REF:-}" ] && [ -z "$TARGETS" ]; then TARGETS="registry"; fi
@@ -162,7 +202,7 @@ case "$ACTION" in
 esac
 
 # ---------------------------------------------------------------- pre-flight checks
-if [ "$AGGREGATE" = 0 ] && [ -z "${DOWNLOAD_REF:-}" ]; then
+if [ "$AGGREGATE" = 0 ] && [ "$ACTION" != prepare ] && [ -z "${DOWNLOAD_REF:-}" ]; then
   for t in "${TARGET_ARR[@]}"; do
     assert_action_supported "$t" "$ACTION"
     [ "$t" = rvocs ] || assert_arch_supported "$t" "$ARCH"
@@ -197,6 +237,10 @@ export ARCH PROXY_MODE PROXY STAGE WORK_DIR LOG_DIR SIBLINGS_DIR
 export -n TARGETS 2>/dev/null || true
 export RVOCS_SIBLINGS_DIR="$SIBLINGS_DIR"
 export DOWNLOAD_REF="${DOWNLOAD_REF:-}"
+export PREPARE_MODE="${PREPARE_MODE:-}"
+export PREPARE_ONLY="${PREPARE_ONLY:-}"
+export PREPARE_DRY_RUN="${PREPARE_DRY_RUN:-0}"
+export RVOCS_TARGETS_EXPLICIT="${RVOCS_TARGETS_EXPLICIT:-0}"
 
 if [ "$NEEDS_ENTRY" = 1 ] && [ -z "${DOWNLOAD_REF:-}" ]; then
   for t in "${TARGET_ARR[@]}"; do require_entry "$t" >/dev/null; done
@@ -252,6 +296,7 @@ print_matrix() {
   for t in $ALL_TARGETS; do
     printf '  %-13s %s\n' "$t" "$(repo_label "$t")"
   done
+  echo "  tt           the whole Tenstorrent repository (tt-host + tt-stack); aggregate actions only"
 }
 
 run_aggregate() { # one call with all targets
@@ -286,6 +331,11 @@ run_per_target() {
 case "$ACTION" in
   list-targets) print_matrix ;;
   version|doctor|list-releases|clone) run_aggregate ;;
+  prepare)
+    plog="$LOG_DIR/prepare.log"
+    if ! : >>"$plog" 2>/dev/null; then warn "cannot write $plog; continuing without a log file"; plog=/dev/null; fi
+    bash "$SCRIPT_DIR/scripts/actions/prepare.sh" "$TARGETS" 2>&1 | tee -a "$plog" || die "action failed: prepare (log: $plog)"
+    ;;
   download)
     if [ -n "${DOWNLOAD_REF:-}" ]; then
       echo

@@ -15,8 +15,9 @@
 | `--version` | 版本与上游组件 pin；不带 `--target` 时只显示 rvocs-main | 否 |
 | `--list-releases` | 打印 `RELEASES.list` 中已发布的产物（镜像 tag / `.deb` 全名），按架构分组、组内从新到旧 | 否（可用 `--target` 过滤） |
 | `--clone` | 把厂商仓库 clone 到同级目录；不带 `--target` 时 clone 全部 | 否 |
-| `--doctor` | 环境自检：OS / 内核 / 磁盘 / 设备节点 / 已知 quirk + 下一步命令 | 否 |
+| `--doctor` | 环境自检：OS / 内核 / 磁盘 / 设备节点 / **依赖包状态**（`tt-deps`、`rvocs-kernel` 补丁与当前内核模块）/ 已知 quirk + 下一步命令；范围按 `--target` 限定（裸跑时按硬件自动推断，AMD 机器不列 Tenstorrent 项、反之亦然；`--target all` 查全部） | 否 |
 | `--install` | 安装宿主机依赖（tt-kmd / tt-smi / 1G 大页 / udev） | 是 |
+| `--prepare` | 一键安装环境前置（docker + 工具链 + rvocs-kernel 内核补丁 + 设备权限） | 否（`--target` 仅偏置加速器分支） |
 | `--download [tag]` | 下载 `RELEASES.list` 中最新版本的产物；给 tag 时直接拉该镜像 | 给 tag 时不需要 |
 | `--build` | 从源码构建镜像或交付包 | 是 |
 | `--list-targets` | target × 动作 × 架构能力矩阵 | 否 |
@@ -31,11 +32,13 @@
 |---|---|---|
 | `rvocs` | `main`、`self` | 本仓库 |
 | `tt-host` | `host` | `rvocs-hcs-tenstorrent/host` |
-| `tt-stack` | `tenstorrent`、`tt`、`stack` | `rvocs-hcs-tenstorrent/stack` |
+| `tt-stack` | `stack` | `rvocs-hcs-tenstorrent/stack` |
+| `tt` | `tenstorrent` | 整个 Tenstorrent 仓库 = `tt-host` + `tt-stack`；**仅聚合类动作**（`--doctor` / `--prepare` / `--version` / `--list-releases` / `--clone`） |
 | `therock` | `amd`、`rocm` | `rvocs-hcs-amd` |
 | `all` | — | 全部 |
 
 `--target` 支持 `a/b`、`a,b`。`--arch` 取 `x86` / `riscv` / `host`；目标架构必须与宿主一致（不做交叉构建）。
+`--install` / `--build` / `--download` 是对**单个部件**的操作，用 `tt` 会被拒绝并提示改用 `tt-host`（宿主依赖）或 `tt-stack`（镜像）。
 
 ---
 
@@ -49,6 +52,8 @@
 | `--stage <s>` | 子仓库默认 | 透传给子仓库构建（如 `image` / `prep`） |
 | `--proxy cn\|direct\|auto` | `auto` | 网络模式 |
 | `--workdir <dir>` | `./work` | 日志与下载产物 |
+| `--mode deploy\|source` | `deploy` | `--prepare` 的范围：`deploy`（跑已发布镜像）/ `source`（额外装构建工具链） |
+| `--only <layer>` | — | 只跑 `--prepare` 的某一层（`base` / `container` / `toolchain` / `accelerator` / `device-access`） |
 | `-h, --help` | — | 显示帮助 |
 | `-- <args...>` | — | 原样透传给子仓库构建脚本 |
 
@@ -154,6 +159,8 @@ AMD 栈的 pytorch / triton / torchvision / vllm **pin 来自 `rvocs-hcs-amd/con
 | `RVOCS_ENGINE` | 推理引擎，默认 `vllm` |
 | `RVOCS_REGISTRY` | 已发布镜像的 registry 前缀 |
 | `RVOCS_TT_HOST_REPO_SLUG` / `RVOCS_TT_HOST_RELEASES_PAGE` | tt-host 交付包的 GitHub Releases 位置 |
+| `RVOCS_KERNEL_BASE_URL` | rvocs-kernel apt 源地址（默认 GitHub Pages；内网机器可指向镜像） |
+| `RVOCS_KERNEL_SUITE` / `RVOCS_KERNEL_COMPONENT` | apt suite / component（默认 `stable` / `main`） |
 | `RVOCS_MIN_KERNEL_RISCV64` | riscv64 内核下限，默认 `7.0.0-31-generic` |
 | `GH_PROXY=1` | `baseline.sh` 解析远端 ref 时走 gh-proxy |
 | `TT_DEPLOY_MODEL` / `TT_DEPLOY_DEVICE` / `TT_CACHE_VOLUME` / `DEPLOY_PORT` | Tenstorrent 部署参数 |
@@ -168,6 +175,7 @@ AMD 栈的 pytorch / triton / torchvision / vllm **pin 来自 `rvocs-hcs-amd/con
 |---|---|
 | 只读动作（version / doctor / list-releases / clone / list-targets） | `work/logs/rvocs.log` |
 | 构建类动作（install / download / build / deploy） | `work/logs/build.log` |
+| `--prepare` | `work/logs/prepare.log` |
 
 退出码：`0` 成功；`1` 参数错误、前置校验失败、`--doctor` 有阻塞 FAIL 或子仓库动作失败。`--doctor` 的 FAIL 分 blocking / non-blocking 两类，后者（如 riscv64 内核过低）只影响 `--target therock`，不阻塞其它路径。
 
@@ -197,3 +205,32 @@ sudo apt purge tt-deps                  # 或直接走 apt（prerm 会调用 uni
 `uninstall.sh` 之后同版本重新安装必须用 `--reinstall`（或先 `--purge` 再普通安装），
 否则 apt 会提示 “already the newest version”；`--install` 已内置该判断。
 安装/重装默认对 n300 刷 `firmware.n300`（当前 `19.17.1`），`--skip-flash` / `TT_DEPS_SKIP_FLASH=1` 可跳过。
+
+---
+
+## 10. 环境预配置：`--prepare`
+
+`--prepare` 是 `--doctor` 的"修复"侧：`--doctor` 只读报告缺什么，`--prepare` 把缺的一把装好。二者共用同一份前置条件事实源（`config/prereqs.sh`），不会出现"doctor 说缺 X、prepare 却不装 X"。
+
+```bash
+./rvocs.sh --prepare --mode deploy    # 最小前置：docker + 工具 + 内核补丁 + 设备权限
+./rvocs.sh --prepare --mode source    # 上面 + 完整构建工具链（要自己 build 镜像时）
+./rvocs.sh --prepare --only toolchain # 只补某一层
+```
+
+分层（`mode=source` 包含全部，`mode=deploy` 跳过 `toolchain`）：
+
+| 层 | 内容 |
+| --- | --- |
+| `base` | ca-certificates / curl / git / gnupg / zstd / wget / tar / sudo / python3 |
+| `container` | docker engine + 守护进程 + 用户加入 docker 组 |
+| `toolchain` | build-essential / gfortran / cmake / ninja-build / git-lfs / python3-venv / pip（riscv64 另补 patchelf） |
+| `accelerator` | AMD：配置 rvocs-kernel apt 源并安装 `rvocs-kfd-p2p-follow`（装一次自动跟随）；Tenstorrent：委托 `tt-host --install` |
+| `device-access` | render / video 用户组（AMD） |
+
+行为要点：
+
+- **幂等**：每层先检查，已满足就跳过，重复跑无害；
+- **加速器分支选择**：`--target therock` 走 AMD 内核补丁、`--target tt-host`/`tt-stack` 走 Tenstorrent 驱动；不指定 `--target` 时按 `/dev/kfd`、`/dev/dri/renderD*`、`/dev/tenstorrent` 自动探测；
+- **不隐式重启**：内核补丁装完只提示 `reboot required`（本平台严禁 `modprobe -r amdgpu`）；
+- rvocs-kernel **不是 target**：它作为已发布的 apt 仓库被消费（`RVOCS_KERNEL_BASE_URL` 默认 GitHub Pages），不 clone、不编译。

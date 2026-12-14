@@ -46,7 +46,24 @@ RVOCS_TENSTORRENT_DIR=/data/tenstorrent ./rvocs.sh --target tt-stack --build
 | `[FAIL] (blocking)` | 阻塞 | 必须先修 |
 | `[FAIL] (non-blocking)` | 只影响某一个栈 | 如 riscv64 内核过低只影响 `therock`，其它路径可用 |
 
+诊断范围按加速器自动限定：一台机器一种加速器，裸跑 `--doctor` 时按硬件（lspci / 设备节点）
+推断——AMD 机器不会列 Tenstorrent 的项，反之亦然；想看全部用 `--target all`，只查某个栈
+用 `--target <t> --doctor`。
+
 常见 quirk 见 [QUIRKS.md](QUIRKS.md)。
+
+### 1.1 一键补齐环境
+
+自检之后不想逐条装，直接：
+
+```bash
+./rvocs.sh --prepare --mode deploy    # docker + 工具 + 内核补丁 + 设备权限（跑已发布镜像）
+./rvocs.sh --prepare --mode source    # 上面 + 完整构建工具链（要自己 build 镜像）
+```
+
+它把 docker、必备工具、构建工具链、rvocs-kernel 内核补丁（AMD）、设备权限一次性装好，
+重复执行无害（已满足的自动跳过）。装完 AMD 内核补丁需要重启才生效。分层与细节见
+[CLI.md](CLI.md) §10。
 
 ---
 

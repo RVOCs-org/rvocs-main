@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# provision layer: container — docker engine + daemon + user access.
+set -euo pipefail
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=../lib/common.sh
+source "$SELF/../lib/common.sh"
+# shellcheck source=lib/prereqs.sh
+source "$SELF/lib/prereqs.sh"
+
+log "layer container: docker engine"
+
+if have_cmd docker && docker info >/dev/null 2>&1; then
+  ok "docker engine already reachable"
+else
+  log "installing docker"
+  if is_debian; then
+    if ! prun pkg_install docker.io; then
+      warn "docker.io unavailable; falling back to the official convenience script"
+      prun bash -c 'curl -fsSL https://get.docker.com | sh'
+    fi
+  elif is_rhel; then
+    prun pkg_install docker-ce docker-ce-cli containerd.io || prun pkg_install docker
+  else
+    die "unsupported OS for docker install (ID=$OS_ID)"
+  fi
+fi
+
+# BuildKit/buildx is a separate plugin: Ubuntu's docker.io ships the CLI without
+# it, so it must be ensured even when the engine was already present. Image
+# builds (docker build) need it.
+if have_cmd docker && ! docker buildx version >/dev/null 2>&1; then
+  log "installing the docker buildx plugin"
+  if is_debian; then
+    prun pkg_install docker-buildx || warn "docker-buildx unavailable; image builds need the buildx plugin"
+  else
+    warn "docker buildx missing; install the buildx plugin for image builds"
+  fi
+fi
+have_cmd docker && docker buildx version >/dev/null 2>&1 && ok "docker buildx present"
+
+# enable + start the daemon when systemd is present (no-op when already active).
+# Not verified as a WARN when the daemon already answers: a non-tty sudo or a
+# rootless setup can fail the enable while docker keeps working.
+if have_cmd systemctl && have_cmd docker; then
+  if ! prun sudo_ systemctl enable --now docker >/dev/null 2>&1; then
+    if docker info >/dev/null 2>&1; then
+      ok "docker daemon running (service enable not verified)"
+    else
+      warn "docker daemon is not running and could not be enabled (check systemd / sudo)"
+    fi
+  fi
+fi
+
+# add the invoking user to the docker group so `docker` works without sudo
+local_u="${SUDO_USER:-$USER}"
+if [ "$IS_ROOT" != 1 ] && getent group docker >/dev/null 2>&1; then
+  if user_in_group docker "$local_u"; then
+    ok "user $local_u already in docker group"
+  else
+    log "adding $local_u to docker group"
+    prun sudo_ usermod -aG docker "$local_u"
+    warn "docker group changed: log out/in (or newgrp docker) before running docker without sudo"
+  fi
+fi
+ok "container layer done"

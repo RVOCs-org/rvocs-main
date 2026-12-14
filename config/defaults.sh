@@ -112,6 +112,16 @@ RVOCS_REGISTRY="${RVOCS_REGISTRY:-swr.cn-east-3.myhuaweicloud.com/cloud-mdgx}"
 RVOCS_TT_HOST_REPO_SLUG="${RVOCS_TT_HOST_REPO_SLUG:-RVOCs-org/rvocs-hcs-tenstorrent}"
 RVOCS_TT_HOST_RELEASES_PAGE="${RVOCS_TT_HOST_RELEASES_PAGE:-https://github.com/${RVOCS_TT_HOST_REPO_SLUG}/releases}"
 
+# ---- rvocs-kernel apt channel (consumed by ./rvocs.sh --prepare; NOT a target) ----
+# The amdgpu/amdkfd P2P fix is delivered as a published, signed apt repository on
+# gh-pages. prepare's accelerator layer configures this source and installs the
+# install-once follow package. Point the base URL at an internal mirror when the
+# build host cannot reach GitHub Pages directly.
+RVOCS_KERNEL_BASE_URL="${RVOCS_KERNEL_BASE_URL:-https://RVOCs-org.github.io/rvocs-kernel}"
+RVOCS_KERNEL_SUITE="${RVOCS_KERNEL_SUITE:-stable}"
+RVOCS_KERNEL_COMPONENT="${RVOCS_KERNEL_COMPONENT:-main}"
+RVOCS_PREPARE_DEFAULT_MODE="${RVOCS_PREPARE_DEFAULT_MODE:-deploy}"
+
 # ---- deployment defaults (used by the internal deploy helper; --deploy is not
 #      exposed yet, every value can be overridden) ----
 TT_DEPLOY_MODEL="${TT_DEPLOY_MODEL:-Qwen3-8B}"
