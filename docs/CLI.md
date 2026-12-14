@@ -19,7 +19,7 @@
 | `--install` | 安装宿主机依赖（tt-kmd / tt-smi / 1G 大页 / udev） | 是 |
 | `--prepare` | 一键安装环境前置（docker + 工具链 + rvocs-kernel 内核补丁 + 设备权限） | 否（`--target` 仅偏置加速器分支） |
 | `--download [tag]` | 下载 `RELEASES.list` 中最新版本的产物；给 tag 时直接拉该镜像 | 给 tag 时不需要 |
-| `--build` | 从源码构建镜像或交付包 | 是 |
+| `--build` | 从源码构建镜像或交付包（`therock` 的 x86_64 为 publish-only，会被拒绝并提示 `--download`） | 是 |
 | `--list-targets` | target × 动作 × 架构能力矩阵 | 否 |
 
 > `--verify` 已不作为对外动作开放；验收由子仓库构建流程内部的 `--stage verify` 完成。
@@ -92,7 +92,8 @@ digest 可用仓库内的工具计算，不必手算：
 - 每块内部再用 `# ---- <arch> ----` 分出 `riscv64`、`x86_64`（产物名里是
   `amd64`）两小段；
 - 一行产物写进它所属 target 的、对应架构的小段；某个组合没有产物就留一行注释
-  说明（例如 therock 的 x86_64 仍在适配中）。
+  说明（例如某 target/架构组合暂无产物）。x86_64 的 therock 是 AMD 官方镜像改名版，
+  只下载不构建。
 
 **每个 (target, 架构) 小段内部，新版本写在上面**。
 
@@ -110,6 +111,7 @@ digest 可用仓库内的工具计算，不必手算：
 ./rvocs.sh --target tenstorrent --list-releases
 ./rvocs.sh --target tt-host --arch riscv --download   # 下载最新 v0.1.0 的 riscv64 .deb
 ./rvocs.sh --target tt-stack --arch x86 --download   # 拉最新 v0.1.0 的 amd64 镜像
+./rvocs.sh --target therock --arch x86 --download    # AMD 官方 ROCm 镜像改名版（amd64）
 ./rvocs.sh --download rvocs-vllm-tt-amd64:v0.1.0     # 显式指定一个 tag
 ```
 

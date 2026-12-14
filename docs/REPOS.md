@@ -86,8 +86,11 @@
   `workdir`（应用 `patches/<arch>/`）→ `build`（cmake + ninja → `upstream/therock/build/dist/rocm`）→
   `wheels`（pip 或源码编译 → `work/venv-stack` + `work/wheelhouse`）→ `image` → `verify`。
 - **两条路径**：
-  - x86_64：`--mode prebuilt`（官方 ROCm tarball）+ `--wheel-mode pip`（官方 wheel），分钟级；
-  - riscv64：`--mode source` + `--wheel-mode source`，约 23 小时。
+  - x86_64：**不再本仓构建**。用 AMD 官方 ROCm 镜像改名为
+    `rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0` 发布，本仓只做 `--download`
+    （`--build` 会明确拒绝）；
+  - riscv64：`--mode source` + `--wheel-mode source`，约 23 小时，产物
+    `rvocs-vllm-therock10.0-r9700-riscv64:<VERSION>`。
 - **补丁布局**：`patches/<arch>/components.map`（组件 → 路径）+ `<component>/series` + `image/*.py`
   （镜像构建期执行的 Python 补丁，不走 series）。
   当前 riscv64 内置 21 个 `.patch` + 3 个镜像期 `.py`，不依赖内网 GitLab。
@@ -100,7 +103,8 @@
 - **已知限制**：已有构建目录不支持切换 GPU family 后重配（需 `baseline.sh clean`）；
   镜像只含用户态（宿主提供 amdgpu 驱动与 `/dev/kfd`、`/dev/dri`）。
 
-**rvocs 侧**：`--download` 只对 x86_64 开放（riscv64 无预构建，直接拒绝并建议 `--build`）；
+**rvocs 侧**：x86_64 只开放 `--download`（AMD 官方镜像改名版，`--build` 明确拒绝并提示）；
+riscv64 以 `--build` 源码构建为主，也可 `--download` 已发布镜像（v0.2.2）。
 `--build` 透传 `--gpu/--jobs/--components/--wheelhouse/--venv`；容器启动暂由厂商仓库 README 的
 `docker run` 示例承担（`--deploy` 尚未开放）。
 

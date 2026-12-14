@@ -129,18 +129,22 @@ riscv64 主机把镜像换成 `rvocs-vllm-tt-riscv64:v0.1.0`。
 
 ## 3. 其它加速器
 
-AMD ROCm 流程相同，target 换成 `therock`（别名 `amd`）：
+AMD ROCm，target 为 `therock`（别名 `amd`）。**两种架构的获取方式不同**：
 
 ```bash
-./rvocs.sh --target amd --list-releases
-./rvocs.sh --target therock --arch riscv --download
-./rvocs.sh --target therock --arch riscv --build     # 源码全栈，约 20 小时以上
+# x86_64：直接用 AMD 官方 ROCm 镜像（已改名发布），不做源码构建
+./rvocs.sh --target therock --arch x86 --download
+#   -> rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0
+
+# riscv64：源码全栈构建（约 20 小时以上），也可下载已发布镜像
+./rvocs.sh --target therock --arch riscv --download   # 已发布 v0.2.2
+./rvocs.sh --target therock --arch riscv --build
 ```
 
-启动同样暂未开放 `--deploy`，按 `rvocs-hcs-amd` README 的 `docker run` 示例操作。
+`--build` 在 x86_64 上会被明确拒绝（publish-only，说明见 `RELEASENOTES.md` 2.3）。
 
-`therock` 的 x86_64 路径使用官方预构建产物，分钟级出镜像；`tt-stack` 的 x86_64 默认源码构建，首次约 5–6 小时。
-支持的栈与加速器见 `./rvocs.sh --list-targets`。
+启动同样暂未开放 `--deploy`，按 `rvocs-hcs-amd` README 或 `RELEASENOTES.md` 2.3 的 `docker run` 示例操作。
+`tt-stack` 的 x86_64 默认源码构建，首次约 5–6 小时。支持的栈与加速器见 `./rvocs.sh --list-targets`。
 
 ---
 

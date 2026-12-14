@@ -385,9 +385,16 @@ if [ "$TT_SCOPE" = 1 ] || [ "$AMD_SCOPE" = 1 ]; then
   item "pull a ready-made image:"
   if [ "$TT_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target tt-stack --arch $a --download"; fi
   if [ "$AMD_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target therock      --arch $a --download"; fi
-  item "build from source (long running; use nohup/tmux):"
-  if [ "$TT_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target tt-stack --arch $a --build"; fi
-  if [ "$AMD_SCOPE" = 1 ]; then echo "       ./rvocs.sh --target therock      --arch $a --build"; fi
+  build_lines=()
+  if [ "$TT_SCOPE" = 1 ]; then build_lines+=("       ./rvocs.sh --target tt-stack --arch $a --build"); fi
+  # therock on x86_64 is publish-only: only riscv64 offers a source build
+  if [ "$AMD_SCOPE" = 1 ] && [ "$ARCH" = riscv64 ]; then
+    build_lines+=("       ./rvocs.sh --target therock      --arch $a --build")
+  fi
+  if [ "${#build_lines[@]}" -gt 0 ]; then
+    item "build from source (long running; use nohup/tmux):"
+    printf '%s\n' "${build_lines[@]}"
+  fi
 fi
 item "start the service (--deploy is not exposed yet):"
 echo "       see the docker run example in the rvocs-hcs-* README"

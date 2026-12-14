@@ -92,6 +92,28 @@
 测试结果不在本文件中展开；请到 [Releases v1.0.1](https://github.com/RVOCs-org/rvocs-main/releases/tag/v1.0.1)
 下载 `rvocs-v1.0.1.TestReport.xlsx`。
 
+#### 2.3 `rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0` — AMD ROCm 推理镜像（x86_64）
+
+- 平台：x86_64 宿主 + Radeon AI PRO R9700（`gfx1201`）；
+- 来源：AMD 官方发布的 ROCm 10.0.0 + vLLM 0.27.0 推理镜像，**改名为我们的命名发布**
+  （本仓库不做源码构建，`--build` 在 x86_64 上会明确拒绝）；
+- registry：`swr.cn-east-3.myhuaweicloud.com/cloud-mdgx/rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0`；
+- manifest digest：`sha256:b8a082f346d069376d35784250e38b23a043efe979408ae3a33d7c6b62ee3276`
+  （`--download` 拉取后自动校验）。
+
+```bash
+./rvocs.sh --target therock --arch x86 --download
+```
+
+启动（宿主需已加载 amdgpu/amdkfd，并为用户加入 render/video 组）：
+
+```bash
+docker run -d --name rvocs-vllm --network=host --ipc=host \
+  --device=/dev/kfd --device=/dev/dri --group-add video --group-add render \
+  --security-opt seccomp=unconfined -v /models:/models:ro \
+  rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0
+```
+
 ### 3. 支持范围与已知限制
 
 | 项 | 状态 |
@@ -99,7 +121,7 @@
 | 宿主架构 | riscv64 / x86_64（aarch64 未纳入支持范围） |
 | `tt-host` | x86_64 已发布 `.deb`；riscv64 交付包暂未发布 |
 | `tt-stack` | x86_64 已发布镜像；riscv64 镜像暂未发布 |
-| `therock` | riscv64 已发布镜像；x86_64 待支持 |
+| `therock` | riscv64 已发布源码构建镜像（v0.2.2）；x86_64 为 AMD 官方镜像改名版（`vllm0.27.0`），只下载不构建 |
 | `--deploy` | 暂未开放，按 `docs/DEPLOY.md` 的 `docker run` 示例启动 |
 | 多卡 / 大模型 | 测试数据见 `rvocs-v1.0.1.TestReport.xlsx`；更大规模组合仍在推进 |
 
@@ -109,7 +131,8 @@
 ./rvocs.sh --list-releases                              # 确认产物与版本
 ./rvocs.sh --target tt-host --arch x86 --download       # 宿主机包
 ./rvocs.sh --target tt-stack --arch x86 --download      # Tenstorrent 镜像
-./rvocs.sh --target therock --arch riscv --download     # AMD 镜像
+./rvocs.sh --target therock --arch riscv --download     # AMD 镜像（riscv64，源码构建）
+./rvocs.sh --target therock --arch x86 --download       # AMD 镜像（x86_64，官方镜像改名）
 ```
 
 `--download` 拉镜像后只保留本地短名（registry 前缀的 tag 会被删除），`docker images` 中每个镜像只有一条记录。

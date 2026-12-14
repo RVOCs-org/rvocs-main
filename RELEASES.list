@@ -49,6 +49,8 @@ tt-host     v0.1.0    rvocs-tt-deps_0.1.0_amd64.deb     sha256:f682a6548bb2e91be
 tt-stack    v0.1.0    rvocs-vllm-tt-amd64:v0.1.0     sha256:121bc267b030997888e1075528e574e9b08a3ac0ff0fe65087bc80f1cdff6b1e
 # =============================================================== therock =====
 # ---- riscv64 ----
+# 本仓源码构建（TheRock + torch/triton/vLLM wheels），tag 里的版本取 rvocs-hcs-amd/VERSION
 therock     v0.2.2    rvocs-vllm-therock10.0-r9700-riscv64:v0.2.2     sha256:6e58db2da4d61df08a30865da9206b8478f6e05fe3063bea79c2dcbf998f22cc
 # ---- x86_64 (names use amd64) ----
-# x86_64 镜像待支持，暂无已发布产物
+# AMD 官方 ROCm 镜像改名发布（不做源码构建），tag 里的版本取 vLLM 版本
+therock     vllm0.27.0    rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0    sha256:b8a082f346d069376d35784250e38b23a043efe979408ae3a33d7c6b62ee3276

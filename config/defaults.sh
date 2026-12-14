@@ -55,6 +55,9 @@ tt_image_tag() { # tt_image_tag <arch> -> local build name
 # ---- AMD / TheRock image (must match ../amd-the-rock/config/defaults.sh) ----
 AMDG_ROCM_VERSION="${AMDG_ROCM_VERSION:-10.0.0}"
 AMDG_GPU_ID="${AMDG_GPU_ID:-r9700}"
+# x86_64 is publish-only: AMD's official ROCm image retagged into our namespace,
+# so its tag carries the vLLM version instead of this repository's VERSION.
+AMDG_VLLM_TAG="${AMDG_VLLM_TAG:-vllm0.27.0}"
 
 # effective ROCm version: whatever the amd-the-rock checkout pins, else the default
 amdg_rocm_version_eff() {
@@ -67,9 +70,16 @@ amdg_rocm_version_eff() {
   printf '%s' "$AMDG_ROCM_VERSION"
 }
 
-amdg_image_tag() { # amdg_image_tag <arch> -> rvocs-vllm-therock<major.minor>-<gpu>-<arch>:<version>
+amdg_image_tag() { # amdg_image_tag <arch> -> local/published tag for that arch
+  # riscv64: source-built image, rvocs-vllm-therock<major.minor>-<gpu>-riscv64:<VERSION>
+  # x86_64 : AMD's official ROCm image retagged,
+  #          rvocs-vllm-rocm<full version>-<gpu>-amd64:<vllm tag>  (no source build)
   local v ver
   v=$(amdg_rocm_version_eff)
+  if [ "$(image_arch "$1")" = amd64 ]; then
+    printf 'rvocs-vllm-rocm%s-%s-amd64:%s' "$v" "$AMDG_GPU_ID" "$AMDG_VLLM_TAG"
+    return 0
+  fi
   ver=$(repo_version therock 2>/dev/null || echo v0.1.0)
   [ "$ver" = unknown ] && ver=v0.1.0
   printf 'rvocs-vllm-therock%s-%s-%s:%s' \

@@ -32,6 +32,13 @@ case "$TARGET" in
     log "output image: $(image_tag_for tt-stack "$ARCH")"
     ;;
   therock)
+    # x86_64 is deliver-only: the image is AMD's official ROCm image retagged
+    # into our namespace, built outside this repository.
+    if [ "$ARCH" = x86_64 ]; then
+      die "therock on x86_64 is publish-only (AMD's official ROCm image, retagged):
+       use: ./rvocs.sh --target therock --arch x86 --download
+       source builds are riscv64-only"
+    fi
     log "building the ROCm/TheRock + Python stack image from source (gpu=$AMDG_GPU_ID)"
     log "expected: about 23 hours on riscv64 (TheRock ~17h + wheels ~5h + image ~50min)"
     log "output image: $(image_tag_for therock "$ARCH")"

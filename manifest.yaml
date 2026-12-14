@@ -85,9 +85,12 @@ targets:
     actions: [build, download, version, doctor, list-releases, clone]
     stages: [preflight, fetch, workdir, build, wheels, image, verify]
     artifact_patterns:
-      - rvocs-vllm-therock<rocm major.minor>-<gpu>-<arch>:<version>    # e.g. rvocs-vllm-therock10.0-r9700-riscv64:v0.1.0
+      - rvocs-vllm-therock<rocm major.minor>-<gpu>-<arch>:<version>    # riscv64, source build
       - rvocs-runtime-therock<rocm major.minor>-<gpu>-<arch>:<version>
-    note: x86_64 defaults to prebuilt + pip (minutes); riscv64 is source-only (~23 hours)
+      - rvocs-vllm-rocm<rocm full version>-<gpu>-amd64:<vllm tag>      # x86_64, AMD official image retagged
+    note: >-
+      riscv64 is source-only (~23 hours). x86_64 is publish-only: the image is AMD's
+      official ROCm image retagged into our namespace (no source build, --download only).
 
 images:
   # Naming rule shared by all targets (concrete tags are listed in RELEASES.list):
@@ -104,6 +107,12 @@ images:
     default_gpu: r9700
     rocm_version: 10.0.0
     version_source: ../rvocs-hcs-amd/VERSION
+    x86_64:
+      # AMD 官方 ROCm 镜像改名（外部构建），tag 版本取 vLLM 版本
+      pattern: rvocs-vllm-rocm<rocm full version>-<gpu>-amd64:<vllm tag>
+      example: rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0
+      source_build: false
+      vllm_version: 0.27.0
 
 # Container start defaults for the internal deploy helper (--deploy is not
 # exposed yet).
@@ -121,6 +130,8 @@ deploy:
 
 known_limits: |
   - rvocs-main does not build across architectures: the target arch must match the host.
+  - therock on x86_64 is publish-only (AMD's official ROCm image retagged); source builds
+    are riscv64-only.
   - Tenstorrent end-to-end inference has not been validated on real cards yet (acceptance
     stops at importing ttnn/vllm); the tt-kmd/firmware steps of tt-host on riscv64 are beta.
   - riscv64 omits torchvision / numba / opencv-python-headless / qwen-vl-utils / av by design.
