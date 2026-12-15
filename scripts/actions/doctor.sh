@@ -156,6 +156,13 @@ if have_cmd docker; then
   pass "docker CLI" "$(docker --version 2>/dev/null)"
   if docker info >/dev/null 2>&1; then pass "docker daemon" "reachable"; else note "docker daemon" "unreachable (add the user to the docker group, or check the rootless setup)"; fi
   if docker buildx version >/dev/null 2>&1; then pass "docker buildx" "$(docker buildx version 2>/dev/null | awk '{print $2}')"; else note "docker buildx" "missing: image builds need BuildKit/buildx"; fi
+  if curl -fsSI -m 5 https://registry-1.docker.io/v2/ >/dev/null 2>&1; then
+    pass "docker registry" "Docker Hub reachable"
+  elif [ -f /etc/docker/daemon.json ] && grep -q '"registry-mirrors"' /etc/docker/daemon.json 2>/dev/null; then
+    pass "docker registry" "Docker Hub unreachable; registry mirrors configured"
+  else
+    note "docker registry" "Docker Hub unreachable and no registry-mirrors in /etc/docker/daemon.json: docker pull ubuntu:... fails (run ./rvocs.sh --prepare)"
+  fi
 else
   note "docker" "not installed: both device-stack images need docker to build and deploy"
 fi

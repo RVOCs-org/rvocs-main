@@ -163,6 +163,7 @@ AMD 栈的 pytorch / triton / torchvision / vllm **pin 来自 `rvocs-hcs-amd/con
 | `RVOCS_TT_HOST_REPO_SLUG` / `RVOCS_TT_HOST_RELEASES_PAGE` | tt-host 交付包的 GitHub Releases 位置 |
 | `RVOCS_KERNEL_BASE_URL` | rvocs-kernel apt 源地址（默认 GitHub Pages；内网机器可指向镜像） |
 | `RVOCS_KERNEL_SUITE` / `RVOCS_KERNEL_COMPONENT` | apt suite / component（默认 `stable` / `main`） |
+| `RVOCS_DOCKER_MIRRORS` | Docker Hub 不可达时写入 `/etc/docker/daemon.json` 的 registry mirrors（默认含国内可用源；置空禁用） |
 | `RVOCS_MIN_KERNEL_RISCV64` | riscv64 内核下限，默认 `7.0.0-31-generic` |
 | `GH_PROXY=1` | `baseline.sh` 解析远端 ref 时走 gh-proxy |
 | `TT_DEPLOY_MODEL` / `TT_DEPLOY_DEVICE` / `TT_CACHE_VOLUME` / `DEPLOY_PORT` | Tenstorrent 部署参数 |

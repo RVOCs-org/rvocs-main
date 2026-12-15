@@ -51,6 +51,29 @@ if have_cmd systemctl && have_cmd docker; then
   fi
 fi
 
+# Docker Hub is frequently unreachable on CN networks and image builds pull
+# ubuntu:<ver> base images (tt-host wheelhouse, tt-stack image). When the hub
+# cannot be reached, configure registry mirrors in /etc/docker/daemon.json
+# (unless the user already configured some).
+if have_cmd docker; then
+  if curl -fsSI -m 6 https://registry-1.docker.io/v2/ >/dev/null 2>&1; then
+    ok "docker hub reachable"
+  elif [ -f /etc/docker/daemon.json ] && grep -q '"registry-mirrors"' /etc/docker/daemon.json 2>/dev/null; then
+    ok "docker registry mirrors already configured"
+  elif [ -n "${RVOCS_DOCKER_MIRRORS:-}" ]; then
+    log "Docker Hub unreachable; configuring docker registry mirrors"
+    prun sudo_ mkdir -p /etc/docker
+    if prun sudo_ python3 -c 'import json,os,sys; p="/etc/docker/daemon.json"; d=json.load(open(p)) if os.path.exists(p) else {}; d["registry-mirrors"]=[m for m in sys.argv[1].replace(","," ").split() if m]; json.dump(d,open(p,"w"),indent=2)' "$RVOCS_DOCKER_MIRRORS"; then
+      prun sudo_ systemctl restart docker || warn "docker restart failed; mirrors take effect after the next restart"
+      ok "docker registry mirrors configured (RVOCS_DOCKER_MIRRORS)"
+    else
+      warn "could not update /etc/docker/daemon.json; docker pull from docker.io will fail"
+    fi
+  else
+    warn "Docker Hub unreachable and RVOCS_DOCKER_MIRRORS is empty; docker pull from docker.io will fail"
+  fi
+fi
+
 # add the invoking user to the docker group so `docker` works without sudo
 local_u="${SUDO_USER:-$USER}"
 if [ "$IS_ROOT" != 1 ] && getent group docker >/dev/null 2>&1; then

@@ -131,6 +131,10 @@ RVOCS_KERNEL_BASE_URL="${RVOCS_KERNEL_BASE_URL:-https://RVOCs-org.github.io/rvoc
 RVOCS_KERNEL_SUITE="${RVOCS_KERNEL_SUITE:-stable}"
 RVOCS_KERNEL_COMPONENT="${RVOCS_KERNEL_COMPONENT:-main}"
 RVOCS_PREPARE_DEFAULT_MODE="${RVOCS_PREPARE_DEFAULT_MODE:-deploy}"
+# Docker registry mirrors written to /etc/docker/daemon.json when Docker Hub
+# is unreachable (CN networks). Space/comma separated; empty disables. Only
+# applied when the hub cannot be reached and no mirrors are configured yet.
+RVOCS_DOCKER_MIRRORS="${RVOCS_DOCKER_MIRRORS:-https://docker.m.daocloud.io https://docker.1ms.run https://docker.1panel.live}"
 
 # ---- deployment defaults (used by the internal deploy helper; --deploy is not
 #      exposed yet, every value can be overridden) ----
