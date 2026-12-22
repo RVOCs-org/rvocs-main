@@ -58,14 +58,13 @@ RISC-V 主机 + 异构加速卡的故障，绝大多数不是「功能没写」�
 
 - **现象**：容器里 `rocminfo` 看不到卡，或 `torch.cuda.is_available()` 为 False；或 `docker run`
   直接报 `Unable to find group render: no matching entries in group file`。
-- **根因**：缺 `/dev/kfd`、`/dev/dri/renderD*`；或宿主用户不在宿主 `render` / `video` 组（影响宿主侧工具）；
-  或容器进程没有宿主设备节点的组权限。`--group-add <组名>` 是按**镜像内 `/etc/group`** 解析的，
-  官方 x86 镜像没有 `render` 组，写 `--group-add render` 会在创建容器时失败。
+- **根因**：缺 `/dev/kfd`、`/dev/dri/renderD*`；或宿主用户不在宿主 `render` / `video` 组
+  （只影响宿主侧工具）；或自行给容器加了不存在的组名：`--group-add <组名>` 是按**镜像内
+  `/etc/group`** 解析的，官方 x86 镜像没有 `render` 组。
 - **检测**：`ls -l /dev/kfd /dev/dri/renderD*`；`id -nG`；`stat -c '%g' /dev/kfd /dev/dri/card0`。
 - **处置**：确认 `amdgpu`/`amdkfd` 已加载；宿主用户组用 `./rvocs.sh --prepare` 补齐（重新登录生效）。
-  部署容器用宿主设备节点的**数字 GID**（不依赖镜像内组名）：
-  `--group-add "$(stat -c '%g' /dev/kfd)" --group-add "$(stat -c '%g' /dev/dri/card0)"`；
-  `--group-add video --group-add render` 只在镜像 `/etc/group` 确有同名组时才可用。
+  本仓库示例镜像默认以容器内 root 运行，启动命令不需要 `--group-add`；仅在自行用 `--user` 以
+  非 root 运行时，才需追加宿主设备节点的数字 GID（如 `--group-add "$(stat -c '%g' /dev/kfd)"`）。
 
 ## 5. 网络（宿主）
 
