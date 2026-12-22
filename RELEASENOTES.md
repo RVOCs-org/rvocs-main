@@ -105,13 +105,37 @@
 ./rvocs.sh --target therock --arch x86 --download
 ```
 
-启动（宿主需已加载 amdgpu/amdkfd，并为用户加入 render/video 组）：
+启动前确认：
+
+- 宿主已加载 `amdgpu`/`amdkfd`（内核 >= 7.0.0-31-generic，见 `--doctor`）；
+- 宿主机侧工具（如 `rocm-smi`）要求当前用户属于**宿主机**的 `render`/`video` 组
+  （`./rvocs.sh --prepare` 会配置，改后重新登录生效）；`docker run` 本身只需 docker 权限，
+  宿主机用户组不决定容器内的设备访问；
+- 容器内设备权限用宿主设备节点的**数字 GID**：该官方镜像的 `/etc/group` 没有 `render` 组，
+  `--group-add render` 会报 `Unable to find group render: no matching entries in group file`
+  （`--group-add <组名>` 按镜像内 `/etc/group` 解析；传数字 GID 则不查组名）；
+  用 `--group-add "$(stat -c '%g' /dev/kfd)" --group-add "$(stat -c '%g' /dev/dri/card0)"`。
+
+注意该镜像 `Entrypoint` 为空、`Cmd` 为 `/bin/bash`：`docker run -d` 若不跟命令，容器会立刻退出
+（`Exited (0)`），与 GPU/组权限无关。镜像 `PATH` 已包含 `/opt/python/bin`。
 
 ```bash
+# 直接起 vLLM 服务
 docker run -d --name rvocs-vllm --network=host --ipc=host \
-  --device=/dev/kfd --device=/dev/dri --group-add video --group-add render \
+  --device=/dev/kfd --device=/dev/dri \
+  --group-add "$(stat -c '%g' /dev/kfd)" \
+  --group-add "$(stat -c '%g' /dev/dri/card0)" \
   --security-opt seccomp=unconfined -v /models:/models:ro \
-  rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0
+  rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0 \
+  vllm serve /models/<model> --host 0.0.0.0 --port 8000
+
+# 常驻/排障容器（保持运行后 docker exec 进去）
+docker run -d --name rvocs-vllm --network=host --ipc=host \
+  --device=/dev/kfd --device=/dev/dri \
+  --group-add "$(stat -c '%g' /dev/kfd)" \
+  --group-add "$(stat -c '%g' /dev/dri/card0)" \
+  --security-opt seccomp=unconfined -v /models:/models:ro \
+  rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0 sleep infinity
 ```
 
 ### 3. 支持范围与已知限制

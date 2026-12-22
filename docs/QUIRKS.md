@@ -54,13 +54,18 @@ RISC-V 主机 + 异构加速卡的故障，绝大多数不是「功能没写」�
 - **处置**：tt-host 的 `hugepages-setup.sh`（NUMA 感知 + `dev-hugepages\x2d1G.mount` +
   `tt-hugepages.service`），安装一次即开机持久。
 
-## 4. AMD 设备节点与用户组（宿主）
+## 4. AMD 设备节点与用户组（宿主/容器）
 
-- **现象**：容器里 `rocminfo` 看不到卡，或 `torch.cuda.is_available()` 为 False。
-- **根因**：缺 `/dev/kfd`、`/dev/dri/renderD*`，或当前用户不在 `render` / `video` 组。
-- **检测**：`ls -l /dev/kfd /dev/dri/renderD*`；`id -nG`。
-- **处置**：确认 `amdgpu`/`amdkfd` 已加载；部署时 `--group-add video --group-add render`
-  （镜像启动示例已包含）。把用户永久加入组需重新登录。
+- **现象**：容器里 `rocminfo` 看不到卡，或 `torch.cuda.is_available()` 为 False；或 `docker run`
+  直接报 `Unable to find group render: no matching entries in group file`。
+- **根因**：缺 `/dev/kfd`、`/dev/dri/renderD*`；或宿主用户不在宿主 `render` / `video` 组（影响宿主侧工具）；
+  或容器进程没有宿主设备节点的组权限。`--group-add <组名>` 是按**镜像内 `/etc/group`** 解析的，
+  官方 x86 镜像没有 `render` 组，写 `--group-add render` 会在创建容器时失败。
+- **检测**：`ls -l /dev/kfd /dev/dri/renderD*`；`id -nG`；`stat -c '%g' /dev/kfd /dev/dri/card0`。
+- **处置**：确认 `amdgpu`/`amdkfd` 已加载；宿主用户组用 `./rvocs.sh --prepare` 补齐（重新登录生效）。
+  部署容器用宿主设备节点的**数字 GID**（不依赖镜像内组名）：
+  `--group-add "$(stat -c '%g' /dev/kfd)" --group-add "$(stat -c '%g' /dev/dri/card0)"`；
+  `--group-add video --group-add render` 只在镜像 `/etc/group` 确有同名组时才可用。
 
 ## 5. 网络（宿主）
 

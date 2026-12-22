@@ -8,7 +8,7 @@
 #
 # Devices and mounts are fixed per accelerator type (matching each sub-repo README):
 #   Tenstorrent : /dev/tenstorrent + /dev/hugepages-1G + a model cache volume
-#   AMD         : /dev/kfd + /dev/dri + render/video groups + seccomp=unconfined
+#   AMD         : /dev/kfd + /dev/dri + numeric device GIDs + seccomp=unconfined
 #                 + read-only /models
 #
 # usage: bash scripts/actions/deploy.sh <target> [-- extra container args]
@@ -47,18 +47,25 @@ case "$TARGET" in
   therock)
     tag=$(published_image_for therock "$ARCH")
     image_exists_or_warn "$tag"
+    gpu_group_args=()
+    if [ -e /dev/kfd ]; then gpu_group_args+=(--group-add "$(stat -c '%g' /dev/kfd)"); fi
+    if [ -e /dev/dri/card0 ]; then gpu_group_args+=(--group-add "$(stat -c '%g' /dev/dri/card0)"); fi
     cmd=(docker run -d
          --name "$AMDG_CONTAINER_NAME"
          --network=host
          --ipc=host
          --device=/dev/kfd
          --device=/dev/dri
-         --group-add video
-         --group-add render
+         "${gpu_group_args[@]}"
          --security-opt seccomp=unconfined
-         -v "$AMDG_MODELS_DIR:/models:ro"
-         -e "MODEL_PATH=$AMDG_MODELS_DIR/$AMDG_DEPLOY_MODEL"
-         "$tag")
+         -v "$AMDG_MODELS_DIR:/models:ro")
+    if [ "$ARCH" = x86_64 ]; then
+      # x86 official ROCm image: Entrypoint is empty, Cmd is /bin/bash; start vllm explicitly
+      cmd+=("$tag" vllm serve "$AMDG_MODELS_DIR/$AMDG_DEPLOY_MODEL" --host 0.0.0.0 --port "$DEPLOY_PORT")
+    else
+      # riscv64 rvocs image: entrypoint reads MODEL_PATH and serves
+      cmd+=(-e "MODEL_PATH=$AMDG_MODELS_DIR/$AMDG_DEPLOY_MODEL" "$tag")
+    fi
     ;;
 
   *)
