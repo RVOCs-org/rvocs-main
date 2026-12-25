@@ -92,7 +92,7 @@ amdg_image_tag() { # amdg_image_tag <arch> -> local/published tag for that arch
 # ---- inference engine ----
 # The engine is a dimension of a target, not a target of its own: it selects
 # which serving stack is built or pulled. vLLM is implemented today; llama.cpp
-# and SGLang are planned (see docs/INTRODUCTION.md).
+# and SGLang are planned (see README.md).
 RVOCS_ENGINE="${RVOCS_ENGINE:-vllm}"
 RVOCS_SUPPORTED_ENGINES="${RVOCS_SUPPORTED_ENGINES:-vllm}"
 RVOCS_PLANNED_ENGINES="${RVOCS_PLANNED_ENGINES:-llamacpp sglang}"

@@ -4,6 +4,8 @@
 > 适用硬件：Tenstorrent N300（单卡双芯片）/ N150 系列；多卡 4×N300（`t3k`，8 ASIC）；宿主机 x86_64 或 riscv64
 > 本文目标：在一台**干净机器**上，从拿到镜像到服务可用，全程可复制执行。
 > 适用 rvocs-main v1.0.1；`--deploy` 暂未开放，容器启动统一用 `docker run`。
+> 本文档只覆盖 Tenstorrent（rvocs-vllm-tt）；AMD x86_64 ROCm 镜像的部署与验收见
+> [docs/QUICKSTART.md](QUICKSTART.md) 的 AMD 小节与 [RELEASENOTES.md](../RELEASENOTES.md) v1.1.0 §2.1。
 
 ---
 

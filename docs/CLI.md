@@ -13,7 +13,7 @@
 | 动作 | 说明 | 需要 `--target` |
 |---|---|---|
 | `--version` | 版本与上游组件 pin；不带 `--target` 时只显示 rvocs-main | 否 |
-| `--list-releases` | 打印 `RELEASES.list` 中已发布的产物（镜像 tag / `.deb` 全名），按架构分组、组内从新到旧 | 否（可用 `--target` 过滤） |
+| `--list-releases` | 打印 `RELEASES.list` 中已发布的产物（镜像 tag / `.deb` 全名）：按 target 分组，每个 target 内按架构（riscv64 / x86_64）分组并输出 `ARCH` 列；各架构组内从新到旧，每个架构最新版本标 `latest` | 否（可用 `--target` 过滤） |
 | `--clone` | 把厂商仓库 clone 到同级目录；不带 `--target` 时 clone 全部 | 否 |
 | `--doctor` | 环境自检：OS / 内核 / 磁盘 / 设备节点 / **依赖包状态**（`tt-deps`、`rvocs-kernel` 补丁与当前内核模块）/ 已知 quirk + 下一步命令；范围按 `--target` 限定（裸跑时按硬件自动推断，AMD 机器不列 Tenstorrent 项、反之亦然；`--target all` 查全部） | 否 |
 | `--install` | 安装宿主机依赖（tt-kmd / tt-smi / 1G 大页 / udev） | 是 |
@@ -46,7 +46,7 @@
 
 | 选项 | 默认 | 说明 |
 |---|---|---|
-| `--target <t>` | 见动作表 | 目标；`install` / `build` / `deploy` 必须显式给出 |
+| `--target <t>` | 见动作表 | 目标；`install` / `build` 必须显式给出（`--deploy` 暂未开放） |
 | `--arch <a>` | `host` | 宿主架构 |
 | `--engine <e>` | `vllm` | 推理引擎；目前只实现 `vllm`，`llamacpp` / `sglang` 属规划，传入会明确报错 |
 | `--stage <s>` | 子仓库默认 | 透传给子仓库构建（如 `image` / `prep`） |

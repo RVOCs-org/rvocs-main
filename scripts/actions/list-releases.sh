@@ -5,8 +5,10 @@
 #   ./rvocs.sh --target amd --list-releases    # one target (amd = therock)
 #   ./rvocs.sh --target tenstorrent --list-releases
 #
-# Output is grouped by target (tt-host / tt-stack / therock) and newest first
-# inside each target, mirroring the layout of RELEASES.list.
+# Output is grouped by target (tt-host / tt-stack / therock). Inside a target,
+# rows are grouped by host architecture (riscv64 first, then x86_64) and sorted
+# newest-first inside each (target, arch) group. An ARCH column is printed and
+# the newest version of each (target, arch) group carries the latest marker.
 #
 # usage: bash scripts/actions/list-releases.sh [target ...]
 set -euo pipefail
@@ -20,29 +22,40 @@ case " $WANTED " in
   *" all "*|*" rvocs "*) show_all=1 ;;
 esac
 
-[ -f "$RELEASES_FILE" ] || die "release list not found: $RELEASES_FILE"
+if [ ! -f "$RELEASES_FILE" ]; then
+  die "release list not found: $RELEASES_FILE"
+fi
 
+TAB="$(printf '\t')"
 found=0
 for t in $ALL_TARGETS; do
-  [ "$t" = rvocs ] && continue
+  if [ "$t" = rvocs ]; then continue; fi
   if [ "$show_all" != 1 ]; then
     case " $WANTED " in *" $t "*) ;; *) continue ;; esac
   fi
-  latest=$(release_latest_version "$t" || true)
-  [ -n "$latest" ] || continue
-  rows=$(release_rows | awk -v t="$t" '$1 == t')
-  [ -n "$rows" ] || continue
+
+  has_rows=0
+  for a in riscv64 x86_64; do
+    rows=$(release_rows_for_arch "$t" "$a" | sort -t "$TAB" -k1,1Vr)
+    if [ -n "$rows" ]; then has_rows=1; fi
+  done
+  if [ "$has_rows" != 1 ]; then continue; fi
   found=1
 
   printf '\033[1m%s\033[0m\n' "$t"
   {
-    printf 'VERSION\tARTIFACT\tDIGEST\tNOTE\n'
-    while IFS=$'\t' read -r _ ver art dg; do
-      [ -n "$ver" ] || continue
-      note=""
-      if [ "$ver" = "$latest" ]; then note="latest"; fi
-      printf '%s\t%s\t%s\t%s\n' "$ver" "$art" "${dg:--}" "$note"
-    done <<< "$rows"
+    printf 'VERSION\tARCH\tARTIFACT\tDIGEST\tNOTE\n'
+    for a in riscv64 x86_64; do
+      arows=$(release_rows_for_arch "$t" "$a" | sort -t "$TAB" -k1,1Vr)
+      if [ -z "$arows" ]; then continue; fi
+      latest=$(printf '%s\n' "$arows" | head -n 1 | cut -f1)
+      while IFS=$'\t' read -r ver art dg; do
+        if [ -z "$ver" ]; then continue; fi
+        note=""
+        if [ "$ver" = "$latest" ]; then note="latest"; fi
+        printf '%s\t%s\t%s\t%s\t%s\n' "$ver" "$a" "$art" "${dg:--}" "$note"
+      done <<< "$arows"
+    done
   } | render_tsv | sed 's/^/  /'
   echo
 done

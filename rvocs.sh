@@ -32,7 +32,7 @@
 #   all        all of the above
 #
 # Options:
-#   --target <t>                target(s); required for install/build/deploy
+#   --target <t>                target(s); required for install/build (--deploy is not exposed yet)
 #   --arch x86|riscv|host       target arch (default host; normalized to x86_64/riscv64)
 #   --engine vllm               inference engine (default vllm; llamacpp / sglang are
 #                               planned and rejected until implemented)
@@ -105,11 +105,10 @@ while [ $# -gt 0 ]; do
                      ACTION="${1#--}"; shift ;;
     -h|--help)       usage ;;
     --)              shift; EXTRA=("$@"); break ;;
-    *)               die "unknown argument: $1 (see --help)" ;;
+    *)               die "unknown argument: $1 (top-level options only; vendor options go after --, e.g. ./rvocs.sh --target therock --build -- --gpu <id>; see --help)" ;;
   esac
 done
 
-[ -n "$ACTION" ] || { _usage_text >&2; exit 1; }
 
 # ---------------------------------------------------------------- arch normalization
 ARCH=$(normalize_arch "${ARCH_RAW:-${ARCH:-host}}")
@@ -133,7 +132,7 @@ add_target() {
   # normalize_target may expand a group alias to several canonical ids
   # (tt -> "tt-host tt-stack"), so add and dedup word by word.
   local t="$1" norm n
-  norm=$(normalize_target "$t") || die "unknown target: $t (see --list-targets)"
+  norm=$(normalize_target "$t") || die "unknown target: $t (choices: $ALL_TARGETS all; see --list-targets)"
   for n in $norm; do
     case " $TARGETS " in *" $n "*) continue ;; esac
     TARGETS="${TARGETS:+$TARGETS }$n"
@@ -150,6 +149,13 @@ fi
 # did the user pick the targets explicitly? doctor uses this to decide between
 # "honor the given scope" and "infer the scope from the hardware present"
 RVOCS_TARGETS_EXPLICIT="$([ -n "$TARGETS_RAW" ] && echo 1 || echo 0)"
+
+# no action: --arch and --target have been validated above, so invalid
+# values get a precise error first; otherwise show usage.
+if [ -z "$ACTION" ]; then
+  _usage_text >&2
+  exit 1
+fi
 
 # `tt` (or `tenstorrent`) names the whole vendor repository and only makes sense
 # for aggregate actions; --install / --build / --download operate on one part
@@ -184,8 +190,8 @@ case "$ACTION" in
        ./rvocs.sh --download rvocs-vllm-tt-amd64:v0.1.0
        ./rvocs.sh --target tt-stack --arch riscv --download" ;;
   *)
-    [ -n "$TARGETS" ] || die "$ACTION requires an explicit --target (choices: $REPO_IDS all)
-       e.g. ./rvocs.sh --target tt-stack --arch riscv --$ACTION" ;;
+    [ -n "$TARGETS" ] || die "$ACTION requires an explicit --target (choices: $ALL_TARGETS all; see --list-targets)
+       e.g. ./rvocs.sh --target tt-host --arch x86 --$ACTION" ;;
 esac
 
 read -r -a TARGET_ARR <<< "$TARGETS"

@@ -36,13 +36,15 @@ x86 上的 AI 软件基础设施，在 RISC-V 上默认并不存在：驱动、�
 
 ## 支持范围
 
-| 软件栈 | 加速器 | 状态 |
-| --- | --- | --- |
-| Tenstorrent（TT-Metal / TT-NN） | Wormhole / Blackhole 系列（n300 等） | 镜像构建与组件验收通过（端到端待真卡验证） |
-| AMD ROCm（TheRock） | Radeon AI PRO R9700（gfx1201） | 端到端 LLM 推理已验证 |
-| CUDA / 国产加速卡 | — | 预留扩展位，按 target 接入 |
+| 软件栈 | 目标设备 | riscv64 | x86_64 | 当前公开状态 |
+| --- | --- | --- | --- | --- |
+| AMD ROCm（TheRock） | Radeon AI PRO R9700（gfx1201） | ✅ 已支持 | ✅ 已支持† | 端到端 LLM 推理已验证 |
+| Tenstorrent（TT-Metal / TT-NN） | Wormhole / Blackhole 系列（n300 等） | 🔶 适配中 | ✅ 已支持 | 组件验收通过，端到端待真卡验证 |
+| CUDA / 国产加速卡 | 按实际设备适配 | 🔲 待定 | 🔲 待定 | 预留 target 扩展 |
 
-主机架构：**RISC-V (riscv64)** · x86_64。
+† x86_64 的 AMD ROCm 镜像是 **AMD 官方发布镜像的改名版本**（本仓库不做源码构建）：
+`./rvocs.sh --target therock --arch x86 --download` 获取，`--build` 在该架构上会明确拒绝。
+完整支持矩阵与项目介绍见 [RVOCs-org/.github](https://github.com/RVOCs-org/.github/blob/main/profile/README.md)。
 
 ---
 
@@ -76,6 +78,22 @@ docker run -d --name tt-vllm --ipc host \
 
 默认模型 `Qwen3-8B`、端口 `8000`；riscv64 主机把镜像换成 `rvocs-vllm-tt-riscv64:v0.1.0`。
 离线部署（标准 HF cache、`--env-file`、鉴权、故障排查）见 [docs/DEPLOY.md](docs/DEPLOY.md)。
+
+AMD ROCm（x86_64，AMD 官方 ROCm 镜像改名版）最小示例：
+
+```bash
+./rvocs.sh --target therock --arch x86 --download
+docker run -d --name rvocs-vllm --network=host --ipc=host \
+  --device=/dev/kfd --device=/dev/dri \
+  --security-opt seccomp=unconfined -v /models:/models:ro \
+  rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0 \
+  vllm serve /models/<model> --host 0.0.0.0 --port 8000
+# 验收
+curl -sf http://127.0.0.1:8000/v1/models | head
+```
+
+完整部署与验收步骤见 [docs/QUICKSTART.md](docs/QUICKSTART.md) 的 AMD 小节与
+[RELEASENOTES.md](RELEASENOTES.md) v1.1.0 · 2.1。
 
 先看看环境是否就绪：`./rvocs.sh --doctor`。
 
@@ -140,11 +158,11 @@ sudo apt purge tt-deps                                    # 或直接走 apt
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/INTRODUCTION.md](docs/INTRODUCTION.md) | 项目介绍：定位、架构、支持范围与上手路径（[English](docs/INTRODUCTION.en.md)） |
+| [RVOCs-org/.github](https://github.com/RVOCs-org/.github/blob/main/profile/README.md) | 项目介绍与支持矩阵（English: [README.en.md](https://github.com/RVOCs-org/.github/blob/main/profile/README.en.md)） |
 | [RELEASES.list](RELEASES.list) | 已发布产物清单（`--list-releases` / `--download` 的数据源） |
 | [RELEASENOTES.md](RELEASENOTES.md) | 已发布的镜像与交付包、对应上游基线、获取方式 |
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | 分场景上手：自检、驱动与工具、镜像、部署 |
-| [docs/DEPLOY.md](docs/DEPLOY.md) | 部署指南：前置检查、模型权重、`docker run` 参数、验证与故障排查 |
+| [docs/DEPLOY.md](docs/DEPLOY.md) | Tenstorrent 部署指南：前置检查、模型权重、`docker run` 参数、验证与故障排查（AMD 见 QUICKSTART AMD 小节） |
 | [docs/CLI.md](docs/CLI.md) | 全部参数、动作语义、环境变量 |
 | [docs/REPOS.md](docs/REPOS.md) | 各仓库的职责与产物 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 分层与设计取舍 |
