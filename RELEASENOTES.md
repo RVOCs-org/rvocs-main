@@ -18,21 +18,15 @@
   不做源码构建，`--build` 在 x86_64 上明确拒绝并提示 `--download`；
 - 关联仓库（参考各仓库 `-rc` tag）：`rvocs-hcs-amd` `v0.3.0-rc`（内核 P2P 层迁移至 `rvocs-kernel`、
   仅构建 `gfx1201`、AMD 后端构建优化、CI/CD 与夜间构建、`docs/DEPLOY_THEROCK.md`）；
-  `rvocs-kernel` `v0.1.0-2`（内核 P2P 补丁 APT 仓库）；`rvocs-hcs-tenstorrent` `v0.1.0`（tt-deps 与
-  tt-stack 产物沿用）。
+  `rvocs-kernel` `v0.1.0-2`（内核 P2P 补丁 APT 仓库）。
 
 ### 1. 产物总览
 
 | # | 产物 | target | 平台 | 上游基线 |
 |---|---|---|---|---|
-| 1 | `rvocs-tt-deps_0.1.0_amd64.deb` | `tt-host` | x86_64 宿主机 | tt-kmd 2.11.0 / tt-umd 0.9.14（见 v1.0.1 · 2.1） |
-| 2 | `rvocs-vllm-tt-amd64:v0.1.0` | `tt-stack` | x86_64 + Wormhole / Blackhole | TT-Metal v0.79.0-rc11（见 v1.0.1 · 2.2） |
-| 3 | `rvocs-vllm-therock10.0-r9700-riscv64:v0.2.2` | `therock` | riscv64 + R9700（gfx1201） | ROCm 10.0.0（见 v1.0.1 · 2.3） |
-| 4 | `rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0` | `therock` | x86_64 + R9700（gfx1201） | AMD 官方 ROCm 10.0.0 镜像改名（见 2.1） |
+| 1 | `rvocs-vllm-rocm10.0.0-r9700-amd64:vllm0.27.0` | `therock` | x86_64 + R9700（gfx1201） | AMD 官方 ROCm 10.0.0 镜像改名（见 2.1） |
 
-- 行 1–3 为 v1.0.1 已发布产物（明细见 v1.0.1 章节），行 4 为 v1.1.0 新增产物；
-- 镜像：`swr.cn-east-3.myhuaweicloud.com/cloud-mdgx/<artifact>`（华为云 SWR 公共命名空间）；
-- `.deb`：GitHub Releases，`RVOCs-org/rvocs-hcs-tenstorrent` 的 `v0.1.0` 标签。
+- 镜像：`swr.cn-east-3.myhuaweicloud.com/cloud-mdgx/<artifact>`（华为云 SWR 公共命名空间）。
 
 ### 2. 产物明细
 
@@ -80,23 +74,16 @@ docker run -d --name rvocs-vllm --network=host --ipc=host \
 
 ### 3. 支持范围与已知限制
 
-| 项 | 状态 |
-|---|---|
-| 宿主架构 | riscv64 / x86_64（aarch64 未纳入支持范围） |
-| `tt-host` | x86_64 已发布 `.deb`；riscv64 交付包暂未发布 |
-| `tt-stack` | x86_64 已发布镜像；riscv64 镜像暂未发布 |
-| `therock` | riscv64 已发布源码构建镜像（v0.2.2）；x86_64 为 AMD 官方镜像改名版（`vllm0.27.0`），只下载不构建 |
-| `--deploy` | 暂未开放，按 `docs/DEPLOY.md` 的 `docker run` 示例启动 |
-| 多卡 / 大模型 | 测试数据见 `rvocs-v1.0.1.TestReport.xlsx`；更大规模组合仍在推进 |
+- `therock` x86_64 仅交付 AMD 官方镜像的改名版本（`vllm0.27.0`），不做源码构建，`--build` 会被明确拒绝并提示 `--download`；
+- 镜像默认以容器内 root 运行，启动命令不需要 `--group-add`；若自行以 `--user` 非 root 运行，需按宿主设备节点的数字 GID 追加 `--group-add`；
+- 镜像 `Entrypoint` 为空、`Cmd` 为 `/bin/bash`，`docker run -d` 必须带启动命令（`vllm serve ...` 或 `sleep infinity`）；
+- `--deploy` 暂未开放，按 §2.1 的 `docker run` 示例启动。
 
 ### 4. 校验方式
 
 ```bash
 ./rvocs.sh --list-releases                              # 确认产物与版本
-./rvocs.sh --target tt-host --arch x86 --download       # 宿主机包
-./rvocs.sh --target tt-stack --arch x86 --download      # Tenstorrent 镜像
-./rvocs.sh --target therock --arch riscv --download     # AMD 镜像（riscv64，源码构建）
-./rvocs.sh --target therock --arch x86 --download       # AMD 镜像（x86_64，官方镜像改名）
+./rvocs.sh --target therock --arch x86 --download       # 拉取 v1.1.0 x86_64 镜像（自动校验 digest）
 ```
 
 `--download` 拉镜像后只保留本地短名（registry 前缀的 tag 会被删除），`docker images` 中每个镜像只有一条记录。
