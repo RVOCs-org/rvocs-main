@@ -364,25 +364,24 @@ image_digest_matches() { # <ref> <sha256:...>
 }
 
 pull_published() { # pull_published <name:tag> [expected-digest]
-  local ref="$1" want_digest="${2:-}" full img_arch host_arch
+  local ref="$1" want_digest="${2:-}" full img_arch host_arch host_short
   full=$(registry_ref "$ref")
+
   img_arch=$(ref_image_arch "$ref")
   host_arch=$(host_image_arch)
+  host_short=$(arch_short "$(normalize_arch host)")
 
-  # a tag for another architecture must be pulled with an explicit platform,
-  # otherwise docker refuses with "no matching manifest for linux/<host>"
-  local plat=""
-  if [ -n "$img_arch" ] && [ "$img_arch" != "$host_arch" ]; then
-    plat="linux/$img_arch"
-    warn "image is $plat but this host is linux/$host_arch: pulling with --platform (it will not run here)"
+  # cross-arch images are never pulled implicitly: the artifact must match this host
+  if [ -n "$img_arch" ]; then
+    if [ "$img_arch" != "$host_arch" ]; then
+      die "unsupported image arch: $ref targets linux/$img_arch but this host is linux/$host_arch
+       cross-arch downloads are not supported; pull an image built for this host:
+       ./rvocs.sh --target <target> --arch $host_short --download"
+    fi
   fi
 
   if [ "$DRY_RUN" = 1 ]; then
-    if [ -n "$plat" ]; then
-      printf '  [dry-run] docker pull --platform %s %s\n' "$plat" "$full"
-    else
-      printf '  [dry-run] docker pull %s\n' "$full"
-    fi
+    printf '  [dry-run] docker pull %s\n' "$full"
     if [ -n "$want_digest" ]; then
       printf '  [dry-run] verify digest %s\n' "$want_digest"
     fi
@@ -394,15 +393,8 @@ pull_published() { # pull_published <name:tag> [expected-digest]
   fi
 
   require_cmd docker
-  log "pulling: $full${plat:+ (--platform $plat)}"
-  if [ -n "$plat" ]; then
-    run docker pull --platform "$plat" "$full" \
-      || die "docker pull failed.
-       tag architecture: ${img_arch:-unknown}, host: $host_arch
-       use the tag matching this host: rvocs-<stack>-...-${host_arch}:<version>"
-  else
-    run docker pull "$full"
-  fi
+  log "pulling: $full"
+  run docker pull "$full"
   if [ -n "$want_digest" ]; then
     if image_digest_matches "$full" "$want_digest"; then
       log "digest verified: $want_digest"

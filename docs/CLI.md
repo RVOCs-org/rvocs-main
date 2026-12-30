@@ -18,7 +18,7 @@
 | `--doctor` | 环境自检：OS / 内核 / 磁盘 / 设备节点 / **依赖包状态**（`tt-deps`、`rvocs-kernel` 补丁与当前内核模块）/ 已知 quirk + 下一步命令；范围按 `--target` 限定（裸跑时按硬件自动推断，AMD 机器不列 Tenstorrent 项、反之亦然；`--target all` 查全部） | 否 |
 | `--install` | 安装宿主机依赖（tt-kmd / tt-smi / 1G 大页 / udev） | 是 |
 | `--prepare` | 一键安装环境前置（docker + 工具链 + rvocs-kernel 内核补丁 + 设备权限） | 否（`--target` 仅偏置加速器分支） |
-| `--download [tag]` | 下载 `RELEASES.list` 中最新版本的产物；给 tag 时直接拉该镜像 | 给 tag 时不需要 |
+| `--download [tag]` | 下载 `RELEASES.list` 中最新版本的产物；给 tag 时直接拉该镜像（镜像架构须与宿主一致） | 给 tag 时不需要 |
 | `--build` | 从源码构建镜像或交付包（`therock` 的 x86_64 为 publish-only，会被拒绝并提示 `--download`） | 是 |
 | `--list-targets` | target × 动作 × 架构能力矩阵 | 否 |
 
@@ -37,7 +37,7 @@
 | `therock` | `amd`、`rocm` | `rvocs-hcs-amd` |
 | `all` | — | 全部 |
 
-`--target` 支持 `a/b`、`a,b`。`--arch` 取 `x86` / `riscv` / `host`；目标架构必须与宿主一致（不做交叉构建）。
+`--target` 支持 `a/b`、`a,b`。`--arch` 取 `x86` / `riscv` / `host`；`--install` / `--build` / `--download` 的目标架构必须与宿主一致（不做交叉构建/跨架构拉取，非宿主架构会直接拒绝）；`--list-releases` 的 `--arch` 不影响输出（始终按 target + 架构列出全部产物）。
 `--install` / `--build` / `--download` 是对**单个部件**的操作，用 `tt` 会被拒绝并提示改用 `tt-host`（宿主依赖）或 `tt-stack`（镜像）。
 
 ---
@@ -47,7 +47,7 @@
 | 选项 | 默认 | 说明 |
 |---|---|---|
 | `--target <t>` | 见动作表 | 目标；`install` / `build` 必须显式给出（`--deploy` 暂未开放） |
-| `--arch <a>` | `host` | 宿主架构 |
+| `--arch <a>` | `host` | 目标架构（`x86` / `riscv` / `host`）；`install` / `build` / `download` 须与宿主一致（`--list-releases` 除外） |
 | `--engine <e>` | `vllm` | 推理引擎；目前只实现 `vllm`，`llamacpp` / `sglang` 属规划，传入会明确报错 |
 | `--stage <s>` | 子仓库默认 | 透传给子仓库构建（如 `image` / `prep`） |
 | `--proxy cn\|direct\|auto` | `auto` | 网络模式 |
@@ -116,6 +116,8 @@ digest 可用仓库内的工具计算，不必手算：
 ```
 
 `--download` 拉镜像后自动打成本地短名，并删除带 registry 前缀的 tag，`docker images` 里只出现一条。
+
+跨架构操作会被拒绝：`--arch` 必须与宿主一致（x86_64 宿主用 `x86`，riscv64 宿主用 `riscv`），显式 `--download <tag>` 也会校验镜像架构；`--list-releases` 不受此限。
 
 ---
 

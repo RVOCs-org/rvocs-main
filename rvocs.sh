@@ -33,7 +33,7 @@
 #
 # Options:
 #   --target <t>                target(s); required for install/build (--deploy is not exposed yet)
-#   --arch x86|riscv|host       target arch (default host; normalized to x86_64/riscv64)
+#   --arch x86|riscv|host       target arch (default host; must match host for install/build/download)
 #   --engine vllm               inference engine (default vllm; llamacpp / sglang are
 #                               planned and rejected until implemented)
 #   --stage <stage>             forwarded to the sub-repo build (e.g. image / prep)
@@ -205,6 +205,18 @@ esac
 case "$ACTION" in
   build) NEEDS_ENTRY=1 ;;
   *)     NEEDS_ENTRY=0 ;;
+esac
+
+# --install / --build / --download target the current host only (no cross-arch)
+case "$ACTION" in
+  install|build|download)
+    host_arch=$(normalize_arch host)
+    if [ "$ARCH" != "$host_arch" ]; then
+      die "unsupported arch for this host: target arch $ARCH ($(arch_short "$ARCH")) but host is $host_arch
+       valid --arch choices: x86|riscv|host; the target arch must match the host
+       on this host use: --arch $(arch_short "$host_arch") (or --arch host)"
+    fi
+    ;;
 esac
 
 # ---------------------------------------------------------------- pre-flight checks

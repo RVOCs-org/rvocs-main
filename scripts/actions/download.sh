@@ -21,7 +21,7 @@ REF="${2:-${DOWNLOAD_REF:-}}"
 
 case "$TARGET" in
   registry|auto)
-    # an explicit tag is self-describing: no target/arch validation needed
+    # an explicit tag is self-describing; pull_published still rejects foreign-arch images
     [ -n "$REF" ] || die "usage: ./rvocs.sh --download <name:tag>
        e.g. ./rvocs.sh --download rvocs-vllm-tt-amd64:v0.1.0"
     pull_published "$REF" "$(release_digest_of_artifact "$REF")"
