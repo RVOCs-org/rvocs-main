@@ -146,10 +146,12 @@ sudo apt purge tt-deps                                    # 或直接走 apt
 | --- | --- |
 | `rvocs-main` | 统一 CLI、全栈版本矩阵、发布产物清单 |
 | `rvocs-hcs-tenstorrent` | Tenstorrent 厂商仓库：`host/` 宿主机驱动、工具与系统配置；`stack/` TT-Metal + vLLM 镜像 |
-| `rvocs-hcs-amd` | AMD ROCm 软件栈镜像：TheRock + PyTorch + vLLM |
+| `rvocs-hcs-amd` | AMD ROCm 厂商仓库：TheRock + PyTorch + vLLM 镜像（x86_64 为 AMD 官方镜像改名版） |
+| `rvocs-kernel` | AMD 内核 P2P 补丁与内核模块：签名 APT 仓库，由 `--prepare` / `--doctor` 消费（不是 target） |
+| `.github` | 组织级 README、支持矩阵与公开文档（`RVOCs-org/.github`） |
 
 各仓库独立演进；`rvocs-main` 只负责发现它们、翻译参数、串接阶段，不重复实现构建逻辑。
-`tt-host` 与 `tt-stack` 是 `rvocs-hcs-tenstorrent` 的两个部件（target），不是独立仓库。
+`tt-host` 与 `tt-stack` 是 `rvocs-hcs-tenstorrent` 的两个部件（target），`therock` 是 `rvocs-hcs-amd` 的 target（别名 `amd` / `rocm`）；它们都不是独立仓库。`rvocs-kernel` 与 `.github` 不是 target。
 细节见 [docs/REPOS.md](docs/REPOS.md)。
 
 ---

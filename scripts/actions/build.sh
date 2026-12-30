@@ -5,7 +5,7 @@
 #   --arch x86|riscv       -> --arch x86_64|riscv64
 #   --proxy cn|direct|auto -> --proxy unchanged
 #   --stage <s>            -> --stage unchanged (sub-repo default when omitted)
-#   -- <args...>           -> appended unchanged (e.g. amd-the-rock --gpu / --jobs / --components)
+#   -- <args...>           -> appended unchanged (e.g. therock --gpu / --jobs / --components)
 #
 # usage: bash scripts/actions/build.sh <target> [-- passthrough args]
 set -euo pipefail

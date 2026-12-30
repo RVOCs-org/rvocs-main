@@ -22,7 +22,7 @@ DISK_MIN_X86_64="${DISK_MIN_X86_64:-120}"
 
 # ---- artifact naming (must match what the sub-repos build) ----
 #   tt-stack    : rvocs-vllm-tt-<arch>:<tenstorrent VERSION>
-#   therock     : rvocs-vllm-therock<rocm major.minor>-<gpu>-<arch>:<amd-the-rock VERSION>
+#   therock     : rvocs-vllm-therock<rocm major.minor>-<gpu>-<arch>:<rvocs-hcs-amd VERSION>
 #   tt-host: rvocs-tt-deps_<version>_<debarch>.tar.zst / .deb
 # <arch> follows the OCI convention (amd64 / riscv64); <debarch> is the Debian
 # name (amd64 / riscv64).
@@ -52,14 +52,14 @@ tt_image_tag() { # tt_image_tag <arch> -> local build name
   printf 'rvocs-vllm-tt-%s:%s' "$(image_arch "$1")" "$v"
 }
 
-# ---- AMD / TheRock image (must match ../amd-the-rock/config/defaults.sh) ----
+# ---- AMD / TheRock image (must match ../rvocs-hcs-amd/config/defaults.sh) ----
 AMDG_ROCM_VERSION="${AMDG_ROCM_VERSION:-10.0.0}"
 AMDG_GPU_ID="${AMDG_GPU_ID:-r9700}"
 # x86_64 is publish-only: AMD's official ROCm image retagged into our namespace,
 # so its tag carries the vLLM version instead of this repository's VERSION.
 AMDG_VLLM_TAG="${AMDG_VLLM_TAG:-vllm0.27.0}"
 
-# effective ROCm version: whatever the amd-the-rock checkout pins, else the default
+# effective ROCm version: whatever the rvocs-hcs-amd checkout pins, else the default
 amdg_rocm_version_eff() {
   local d rv
   d=$(repo_dir therock 2>/dev/null || true)

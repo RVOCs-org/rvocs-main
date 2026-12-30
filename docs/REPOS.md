@@ -1,7 +1,8 @@
 # 子仓库简介与协作方式
 
-`rvocs-main` 不实现构建，只调度下面三个仓库。理解它们各自的「阶段 / 补丁 / 产物」是读懂
-`rvocs.sh` 行为的前提。
+`rvocs-main` 不实现构建，只调度 `rvocs-hcs-tenstorrent` 与 `rvocs-hcs-amd` 两个厂商仓库，并消费
+`rvocs-kernel` 发布的内核 P2P 补丁 APT 仓库；`RVOCs-org/.github` 承载组织级文档与支持矩阵。
+理解各仓库的「阶段 / 补丁 / 产物」是读懂 `rvocs.sh` 行为的前提。
 
 ---
 
@@ -12,8 +13,10 @@
 | `tt-host` | `rvocs-hcs-tenstorrent/host` | 宿主机 | 单分支 `main` | `host/scripts/build.sh` | `host/dist/rvocs-tt-deps_<version>_<debarch>.tar.zst`、`.deb` |
 | `tt-stack` | `rvocs-hcs-tenstorrent/stack` | 设备栈镜像 | 单分支 `main` | `stack/scripts/build.sh` | `rvocs-vllm-tt-<arch>:<version>` |
 | `therock` | `rvocs-hcs-amd` | 设备栈镜像 | 单分支 `main` | `scripts/build.sh` | `rvocs-vllm-therock<rocm>-<gpu>-<arch>:<version>`、`rvocs-runtime-therock...` |
+| —（非 target） | `rvocs-kernel` | 内核层 | 单分支 `main` | `kb` / APT 仓库 | AMD 内核 P2P 补丁模块 + 签名 APT 仓库（由 `--prepare` / `--doctor` 消费） |
+| —（非 target） | `RVOCs-org/.github` | 组织文档 | `main` | — | 组织 README、支持矩阵与公开文档 |
 
-三者共同的工程约定（`rvocs-main` 沿用同一套）：
+上述厂商仓库共同的工程约定（`rvocs-main` 沿用同一套）：
 
 1. `scripts/build.sh` 只做参数解析、校验与阶段编排；实际动作在 `NN-<阶段>.sh`，公共逻辑在 `scripts/lib/common.sh`；
 2. 源码不入库（`work/` 与 `dist/` 被 gitignore），补丁入库（`patches/`，`series` 决定顺序）；
@@ -22,7 +25,11 @@
 
 ---
 
-## 1. `tt-host` —— 宿主机依赖
+## 1. `rvocs-hcs-tenstorrent` —— Tenstorrent 厂商仓库
+
+`tt-host` 与 `tt-stack` 是该仓库的两个 target（部件），不是独立仓库。
+
+### 1.1 `tt-host`（target）—— 宿主机依赖
 
 **职责**：让宿主具备「能看见卡、能读卡、能跑容器」的条件。
 
@@ -48,7 +55,7 @@
 
 ---
 
-## 2. `tt-stack` —— TT-Metal + vLLM 镜像
+### 1.2 `tt-stack`（target）—— TT-Metal + vLLM 镜像
 
 **职责**：把 Tenstorrent 的推理栈从源码编成可直接 `docker run` 的 OpenAI 兼容服务镜像。
 
@@ -76,7 +83,7 @@
 
 ---
 
-## 3. `amd-the-rock` —— ROCm/TheRock + Python 栈镜像
+## 2. `rvocs-hcs-amd` —— AMD ROCm 厂商仓库（target: `therock`）
 
 **职责**：把 ROCm 超级工程（TheRock）+ torch / torchvision / triton / vLLM 编成推理镜像。
 
@@ -110,21 +117,36 @@ riscv64 以 `--build` 源码构建为主，也可 `--download` 已发布镜像�
 
 ---
 
-## 4. 交叉兼容矩阵
+## 3. `rvocs-kernel` —— 内核 P2P 补丁（APT 仓库）
+
+- **定位**：提供 AMD 内核 P2P 补丁的内核模块与签名 APT 仓库（`RVOCS_KERNEL_BASE_URL`，默认 GitHub Pages）；
+  由 `rvocs-main --prepare` 配置并安装、`--doctor` 检查当前补丁与内核模块解析。
+- **不是 target**：`rvocs-main` 不 clone、不构建 `rvocs-kernel`；Tenstorrent 路径不使用它。
+- `rvocs-hcs-amd` 的 `stack.lock` 指向 `rvocs-kernel`，内核模块构建与打包委托其 `kb` 工具/发布仓。
+
+---
+
+## 4. `RVOCs-org/.github` —— 组织级文档
+
+- 承载组织级 README、支持矩阵与公开介绍；`rvocs-main` 的 README 文档表直接链接到其 profile README。
+
+---
+
+## 5. 交叉兼容矩阵
 
 | 组合 | 状态 |
 | --- | --- |
 | `tt-host`（tt-kmd 2.11.x）+ `tt-stack` 镜像（tt-umd 0.9.10+13） | 已验证（Wormhole） |
 | `tt-host`（宿主 tt-smi 6.8.0）+ `tt-stack` 镜像（镜像内 tt-smi 3.1.1） | 版本独立，互不冲突（各自 venv） |
-| `amd-the-rock` 镜像 + 宿主 amdgpu/amdkfd | 依赖发行版内核（含 ZONE_DEVICE/HMM 修复，见 QUIRKS.md） |
-| `tt-stack` 与 `amd-the-rock` 同一台机器 | 理论可行（不同 `/dev` 节点），未验证；建议分机验证 |
+| `therock` 镜像 + 宿主 amdgpu/amdkfd | 依赖发行版内核（含 ZONE_DEVICE/HMM 修复，见 QUIRKS.md） |
+| `tt-stack` 与 `therock` 同一台机器 | 理论可行（不同 `/dev` 节点），未验证；建议分机验证 |
 
 ---
 
-## 5. 不要做的事
+## 6. 不要做的事
 
 - ❌ 在 `upstream/` 里提交自己的改动（子模块会变成本地提交，别人无法复现）→ 一律做成 `patches/`。
 - ❌ 在已打补丁的树上 `git diff` 生成新补丁（会把前面补丁的改动带上）→ 先 `git checkout -- <file>` 再改。
 - ❌ 用 `cmake` 重配修复 tt-metal 构建目录（会报 tt-logger 缺失/版本文件错误）→ 重建 `workdir`。
-- ❌ 在容器里 `pip install` 源码构建（amd-the-rock 镜像内不含 gcc）→ 在宿主 `work/venv-stack` 组装后整体搬入。
+- ❌ 在容器里 `pip install` 源码构建（therock 镜像内不含 gcc）→ 在宿主 `work/venv-stack` 组装后整体搬入。
 - ❌ 用 `riscv64/ubuntu:*` 作为基础镜像（版本不全）→ 用官方 `ubuntu:26.04` 多架构镜像。
