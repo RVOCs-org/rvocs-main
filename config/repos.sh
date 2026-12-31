@@ -90,7 +90,8 @@ repo_role() {
 }
 
 # expected porting branch: none - every repository is single-branch now, the
-# riscv64 porting layers live in each repo's patches/riscv64/
+# riscv64 porting layers live in each repo's baseline/arch patch tree
+# (rvocs-hcs-amd: patches/<baseline-id>/riscv64/; tenstorrent: patches/riscv64/)
 repo_porting_branch() {
   return 0
 }
@@ -127,10 +128,10 @@ repo_part() { # repo_part <id>
 # actions supported by each target (capability matrix)
 target_actions() {
   case "$1" in
-    rvocs)    echo "version doctor list-targets list-releases" ;;
-    tt-host)  echo "install build download version doctor list-targets list-releases clone" ;;
-    tt-stack) echo "build download version doctor list-targets list-releases clone" ;;
-    therock)  echo "build download version doctor list-targets list-releases clone" ;;
+    rvocs)    echo "version doctor list-targets list-combos list-baselines list-releases" ;;
+    tt-host)  echo "install build download version doctor list-targets list-combos list-baselines list-releases clone" ;;
+    tt-stack) echo "build download version doctor list-targets list-combos list-baselines list-releases clone" ;;
+    therock)  echo "build download version doctor list-targets list-combos list-baselines list-releases clone" ;;
     *)        return 1 ;;
   esac
 }

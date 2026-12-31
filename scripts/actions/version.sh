@@ -128,6 +128,14 @@ for t in $TARGETS; do
       rv=$(yaml_block_value "$mf" release rocm_version)
       ch=$(yaml_block_value "$mf" release channel)
       [ -n "$rv" ] && row release "ROCm $rv${ch:+ ($ch)}"
+      if target_supports_plan therock 2>/dev/null; then
+        _planned="$(target_plan_available therock "$ARCH" || true)"
+        if [ -n "$_planned" ]; then
+          row plan "$_planned"
+        else
+          row plan "cannot resolve for arch=$ARCH on host $(host_os_id)${DISTRO:+ distro=$DISTRO}${BASELINE:+ baseline=$BASELINE} (see --list-combos / --list-baselines; --distro overrides the auto-detected host)"
+        fi
+      fi
       print_modules "$mf" upstream
       print_amd_components "$dir"
       ;;

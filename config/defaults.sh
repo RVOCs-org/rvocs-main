@@ -71,22 +71,22 @@ amdg_rocm_version_eff() {
 }
 
 amdg_image_tag() { # amdg_image_tag <arch> -> local/published tag for that arch
-  # riscv64: source-built image, rvocs-vllm-therock<major.minor>-<gpu>-riscv64:<VERSION>
-  # x86_64 : AMD's official ROCm image retagged,
-  #          rvocs-vllm-rocm<full version>-<gpu>-amd64:<vllm tag>  (no source build)
-  local v ver
+  # riscv64/arm64: ask the vendor repo's resolved plan (single source of truth
+  # for the multi-dimension image tag); fall back to the reference-combo name.
+  # x86_64 : AMD's official ROCm image retagged (no source build).
+  local v ver tag
   v=$(amdg_rocm_version_eff)
   if [ "$(image_arch "$1")" = amd64 ]; then
     printf 'rvocs-vllm-rocm%s-%s-amd64:%s' "$v" "$AMDG_GPU_ID" "$AMDG_VLLM_TAG"
     return 0
   fi
+  if type target_plan_field >/dev/null 2>&1 && target_supports_plan therock 2>/dev/null; then
+    tag=$(target_plan_field therock image-tag "$1" || true)
+    if [ -n "$tag" ]; then printf '%s' "$tag"; return 0; fi
+  fi
   ver=$(repo_version therock 2>/dev/null || echo v0.1.0)
   [ "$ver" = unknown ] && ver=v0.1.0
-  printf 'rvocs-vllm-therock%s-%s-%s:%s' \
-    "$(printf '%s' "$v" | awk -F. '{print $1"."$2}')" \
-    "$AMDG_GPU_ID" \
-    "$(image_arch "$1")" \
-    "$ver"
+  printf 'rvocs-vllm-therock-%s-%s:%s' "$AMDG_GPU_ID" "$(image_arch "$1")" "$ver"
 }
 
 # ---- inference engine ----

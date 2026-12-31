@@ -81,7 +81,7 @@ targets:
     env_override: RVOCS_THEROCK_DIR
     clone_branch: main
     entry: scripts/build.sh
-    branch: main              # single-branch; the riscv64 porting layer lives in patches/riscv64/
+    branch: main              # single-branch; the riscv64 porting layer lives in patches/<baseline-id>/riscv64/
     actions: [build, download, version, doctor, list-releases, clone]
     stages: [preflight, fetch, workdir, build, wheels, image, verify]
     artifact_patterns:

@@ -8,5 +8,11 @@ source "$SELF/../lib/common.sh"
 source "$SELF/lib/prereqs.sh"
 
 log "layer base: core CLI tools"
-prun pkg_install ca-certificates curl git gnupg zstd wget tar sudo python3
+if is_debian; then
+  prun pkg_install ca-certificates curl git gnupg zstd wget tar sudo python3
+elif is_rhel; then
+  prun pkg_install ca-certificates curl git gnupg2 zstd wget tar sudo python3
+else
+  die "unsupported OS for base layer (ID=$OS_ID ID_LIKE=$OS_ID_LIKE)"
+fi
 ok "base layer done"

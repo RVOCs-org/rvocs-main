@@ -9,8 +9,12 @@ source "$SELF/lib/prereqs.sh"
 
 log "layer container: docker engine"
 
-if have_cmd docker && docker info >/dev/null 2>&1; then
-  ok "docker engine already reachable"
+if have_cmd docker; then
+  if docker info >/dev/null 2>&1; then
+    ok "docker engine already reachable"
+  else
+    ok "docker CLI present ($(docker --version 2>/dev/null | head -1)); daemon not reachable yet (service/group; re-login after group change)"
+  fi
 else
   log "installing docker"
   if is_debian; then
@@ -19,7 +23,15 @@ else
       prun bash -c 'curl -fsSL https://get.docker.com | sh'
     fi
   elif is_rhel; then
-    prun pkg_install docker-ce docker-ce-cli containerd.io || prun pkg_install docker
+    # Fedora ships docker-cli + moby-engine in its own repos; docker-ce needs
+    # Docker's third-party repo (not needed when distro packages exist).
+    if is_fedora; then
+      prun pkg_install moby-engine docker-cli \
+        || prun pkg_install docker-ce docker-ce-cli containerd.io \
+        || prun pkg_install docker
+    else
+      prun pkg_install docker-ce docker-ce-cli containerd.io || prun pkg_install docker
+    fi
   else
     die "unsupported OS for docker install (ID=$OS_ID)"
   fi
@@ -32,6 +44,8 @@ if have_cmd docker && ! docker buildx version >/dev/null 2>&1; then
   log "installing the docker buildx plugin"
   if is_debian; then
     prun pkg_install docker-buildx || warn "docker-buildx unavailable; image builds need the buildx plugin"
+  elif is_rhel; then
+    prun pkg_install docker-buildx-plugin || prun pkg_install docker-buildx || warn "docker buildx missing; install the buildx plugin for image builds"
   else
     warn "docker buildx missing; install the buildx plugin for image builds"
   fi
@@ -46,7 +60,7 @@ if have_cmd systemctl && have_cmd docker; then
     if docker info >/dev/null 2>&1; then
       ok "docker daemon running (service enable not verified)"
     else
-      warn "docker daemon is not running and could not be enabled (check systemd / sudo)"
+      warn "docker daemon not reachable for $USER yet (check systemd / sudo; if the docker group was just added, re-login and run 'docker info')"
     fi
   fi
 fi

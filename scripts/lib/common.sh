@@ -27,6 +27,8 @@ PROXY="${PROXY:-}"          # 1|0, resolved by resolve_proxy
 # the shared execution wrappers; actions with side effects always run.
 DRY_RUN=0
 STAGE="${STAGE:-}"
+DISTRO="${DISTRO:-}"
+BASELINE="${BASELINE:-}"
 TARGETS="${TARGETS:-}"
 TARGET="${TARGET:-}"
 
@@ -58,6 +60,114 @@ arch_ok() {
   case "$1" in x86_64|riscv64) return 0 ;; *) return 1 ;; esac
 }
 
+# ---------------------------------------------------------------- host OS / distro
+host_os_release_field() { # <ID|VERSION_ID|ID_LIKE>
+  local f="${RVOCS_OS_RELEASE:-/etc/os-release}" key="$1" v=""
+  [ -r "$f" ] && v=$(sed -n "s/^${key}=//p" "$f" | head -1 | tr -d '"' | tr -d "'")
+  printf '%s' "$v"
+}
+host_os_id() { # normalized id-version, e.g. ubuntu-26.04 / fedora-45
+  local id vid
+  id=$(host_os_release_field ID | tr '[:upper:]' '[:lower:]')
+  vid=$(host_os_release_field VERSION_ID | tr -cd '0-9.')
+  [ -n "$id" ] || id=unknown
+  if [ -n "$vid" ]; then printf '%s-%s' "$id" "$vid"; else printf '%s' "$id"; fi
+}
+host_os_family() { # deb | rpm | unknown  (arg: distro id; default host)
+  local id="${1:-$(host_os_id)}"
+  case "${id%%-*}" in
+    ubuntu|debian|linuxmint|pop)                    echo deb ;;
+    fedora|rhel|centos|rocky|almalinux|ol|openruyi) echo rpm ;;
+    *)                                              echo unknown ;;
+  esac
+}
+host_os_pretty() {
+  local f="${RVOCS_OS_RELEASE:-/etc/os-release}"
+  [ -r "$f" ] && sed -n 's/^PRETTY_NAME=//p' "$f" | head -1 | tr -d '"' || uname -s
+}
+
+# ---------------------------------------------------------------- vendor plan contract
+# A vendor repo that implements the dimension plan exposes read-only queries:
+#   scripts/build.sh --show-plan [--arch A] [--distro D] [--baseline B] --print <field>
+#   scripts/build.sh --list-combos [--baseline B]
+#   scripts/build.sh --list-baselines [--baseline B]
+#   scripts/build.sh --describe --format json
+target_supports_plan() { # <id>
+  local id="$1" dir entry
+  dir=$(repo_dir "$id" 2>/dev/null) || return 1
+  entry=$(repo_entry "$id")
+  [ -f "$dir/$entry" ] && grep -q -- '--show-plan' "$dir/$entry"
+}
+
+target_plan_field() { # target_plan_field <id> <field> [arch]
+  local id="$1" field="$2" arch="${3:-$ARCH}" dir entry out
+  local args
+  target_supports_plan "$id" || return 1
+  dir=$(repo_dir "$id") || return 1
+  entry=$(repo_entry "$id")
+  args=(--show-plan --arch "$arch")
+  [ -n "${DISTRO:-}" ] && args+=(--distro "$DISTRO")
+  [ -n "${BASELINE:-}" ] && args+=(--baseline "$BASELINE")
+  args+=(--print "$field")
+  out=$( cd "$dir" && bash "$entry" "${args[@]}" 2>/dev/null ) || return 1
+  [ -n "$out" ] || return 1
+  printf '%s' "$out"
+}
+
+target_list_combos() { # <id> -> vendor buildable combos table (raw)
+  local id="$1" dir entry
+  local args=(--list-combos)
+  target_supports_plan "$id" || return 1
+  dir=$(repo_dir "$id") || return 1
+  entry=$(repo_entry "$id")
+  [ -n "${BASELINE:-}" ] && args+=(--baseline "$BASELINE")
+  ( cd "$dir" && bash "$entry" "${args[@]}" 2>/dev/null )
+}
+
+target_list_baselines() { # <id> -> vendor baseline table (raw)
+  local id="$1" dir entry
+  local args=(--list-baselines)
+  target_supports_plan "$id" || return 1
+  dir=$(repo_dir "$id") || return 1
+  entry=$(repo_entry "$id")
+  [ -n "${BASELINE:-}" ] && args+=(--baseline "$BASELINE")
+  ( cd "$dir" && bash "$entry" "${args[@]}" 2>/dev/null )
+}
+
+target_plan_available() { # <id> [arch] -> compact resolved plan description
+  local id="$1" arch="${2:-$ARCH}" combo baseline tag exec
+  combo=$(target_plan_field "$id" combo "$arch" || true)
+  [ -n "$combo" ] || return 1
+  baseline=$(target_plan_field "$id" baseline "$arch" || true)
+  tag=$(target_plan_field "$id" image-tag "$arch" || true)
+  exec=$(target_plan_field "$id" build-exec "$arch" || true)
+  printf 'combo=%s baseline=%s exec=%s tag=%s' "$combo" "$baseline" "$exec" "$tag"
+}
+
+# Fail before build starts when auto host-distro detection (no --distro override)
+# finds no vendor plan/profile for the current host.
+target_plan_preflight() { # <id> [arch]
+  local id="$1" arch="${2:-$ARCH}" host dir
+  target_supports_plan "$id" || return 0
+  dir=$(repo_dir "$id" 2>/dev/null) || return 0
+  host="$(host_os_id)"
+  if ! target_plan_field "$id" combo "$arch" >/dev/null 2>&1; then
+    if [ -n "${DISTRO:-}" ]; then
+      die "distro '$DISTRO' is not supported by $id for arch $arch on host $host.
+       declared combinations:
+$(BASELINE= target_list_combos "$id" 2>/dev/null | sed 's/^/         /')"
+    fi
+    die "auto-detected build host distro '$host' has no available profile/combo for $id (arch $arch).
+       host os      : $host (package family: $(host_os_family))
+       auto-detected: main passes no --distro, so the vendor resolves the host from /etc/os-release
+       options:
+         - pass --distro <id> to override the build environment (e.g. --distro fedora-45 / ubuntu-26.04)
+         - add $(repo_dir "$id")/config/distro/$host.sh (and a matching combo) in the vendor repo
+       declared combinations:
+$(BASELINE= target_list_combos "$id" 2>/dev/null | sed 's/^/         /')"
+  fi
+}
+
 # reverse direction: canonical name -> short form (for hint commands, matches --arch)
 arch_short() {
   case "$1" in
@@ -67,6 +177,32 @@ arch_short() {
   esac
 }
 
+# Package-install hint for the host family (deb: apt-get, rpm: dnf).
+pkg_hint() { # pkg_hint <command> -> install hint
+  local cmd="$1" pkg="$1" fam
+  fam="$(host_os_family)"
+  case "$cmd" in
+    gfortran) [ "$fam" = rpm ] && pkg=gcc-gfortran || pkg=gfortran ;;
+    gcc-15)   [ "$fam" = rpm ] && pkg=gcc15 || pkg=gcc-15 ;;
+    g++-15)   [ "$fam" = rpm ] && pkg=gcc15-c++ || pkg=g++-15 ;;
+    ninja)    pkg=ninja-build ;;
+  esac
+  case "$fam" in
+    rpm) echo "dnf install -y $pkg" ;;
+    *)   echo "apt-get install -y $pkg" ;;
+  esac
+}
+
+# Probe the two direct-network dependencies: GitHub (sources) and PyPI (wheels).
+# Sets PROBE_FAILED to a readable list; returns non-zero when either is blocked.
+probe_direct_network() {
+  PROBE_FAILED=""
+  curl -fsSI -m 8 https://github.com >/dev/null 2>&1 || PROBE_FAILED="github.com"
+  curl -fsSL -m 8 -o /dev/null https://pypi.org/simple/pip/ 2>/dev/null \
+    || PROBE_FAILED="${PROBE_FAILED:+$PROBE_FAILED, }pypi.org"
+  [ -z "$PROBE_FAILED" ]
+}
+
 # ---------------------------------------------------------------- proxy
 resolve_proxy() {
   [ -n "$PROXY" ] && return 0
@@ -74,11 +210,11 @@ resolve_proxy() {
     cn)     PROXY=1 ;;
     direct) PROXY=0 ;;
     auto)
-      if curl -fsSI -m 8 https://github.com >/dev/null 2>&1; then
+      if probe_direct_network; then
         PROXY=0
       else
         PROXY=1
-        warn "github.com is unreachable, enabling mirror mode (gh-proxy + Tsinghua PyPI/Rust)"
+        warn "direct access failed (${PROBE_FAILED}); enabling mirror mode (gh-proxy + Tsinghua PyPI/Rust)"
       fi ;;
     *) die "unknown --proxy mode: $PROXY_MODE (expected cn|direct|auto)" ;;
   esac

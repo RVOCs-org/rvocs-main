@@ -27,11 +27,12 @@ jobs:
         run: |
           set -e
           fail=0
-          for f in rvocs.sh scripts/actions/*.sh scripts/lib/*.sh scripts/tools/*.sh; do
-            [ -f "" ] || continue
-            if bash -n ""; then echo "OK   "; else echo "FAIL "; fail=1; fi
+          for f in rvocs.sh scripts/actions/*.sh scripts/lib/*.sh scripts/tools/*.sh \
+                   scripts/provision/*.sh scripts/provision/lib/*.sh config/*.sh; do
+            [ -f "$f" ] || continue
+            if bash -n "$f"; then echo "OK   $f"; else echo "FAIL $f"; fail=1; fi
           done
-          exit 
+          exit "$fail"
 
       - name: shellcheck (errors only)
         run: |

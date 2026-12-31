@@ -11,8 +11,10 @@ sudo_() { if [ "$IS_ROOT" = 1 ]; then "$@"; else sudo "$@"; fi; }
 
 OS_ID="$( (. /etc/os-release 2>/dev/null && printf '%s' "${ID:-}") || true )"
 OS_ID_LIKE="$( (. /etc/os-release 2>/dev/null && printf '%s' "${ID_LIKE:-}") || true )"
+OS_VERSION="$( (. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_ID:-}") || true )"
 is_debian() { case " $OS_ID $OS_ID_LIKE " in *" debian "*|*" ubuntu "*) return 0 ;; *) return 1 ;; esac; }
 is_rhel()   { case " $OS_ID $OS_ID_LIKE " in *" rhel "*|*" fedora "*|*" centos "*|*" rocky "*|*" almalinux "*) return 0 ;; *) return 1 ;; esac; }
+is_fedora() { [ "$OS_ID" = fedora ]; }
 
 # ---- package management (idempotent) ---------------------------------------
 APT_UPDATED=0

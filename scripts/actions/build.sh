@@ -20,6 +20,37 @@ dir=$(require_entry "$TARGET")
 args=(--arch "$ARCH" --proxy "$PROXY_MODE")
 [ -n "$STAGE" ] && args+=(--stage "$STAGE")
 
+# --distro is a target dimension validated against the vendor's own plan. When
+# omitted, the vendor auto-detects the build host distro from /etc/os-release.
+if [ -n "${DISTRO:-}" ]; then
+  case "$TARGET" in
+    therock)
+      args+=(--distro "$DISTRO")
+      if target_supports_plan therock; then
+        target_plan_field therock plan-fp "$ARCH" >/dev/null 2>&1 || die "distro '$DISTRO' is not supported by therock for arch $ARCH.
+       declared combinations:
+$(BASELINE= target_list_combos therock | sed 's/^/         /')"
+      fi ;;
+    *)
+      die "target $TARGET has no build-environment dimension; --distro is currently supported by: therock" ;;
+  esac
+fi
+
+# --baseline: software version set (validated against the vendor's baseline table)
+if [ -n "${BASELINE:-}" ]; then
+  case "$TARGET" in
+    therock)
+      args+=(--baseline "$BASELINE")
+      if target_supports_plan therock; then
+        target_plan_field therock baseline "$ARCH" >/dev/null 2>&1 || die "baseline '$BASELINE' is not supported by therock for arch $ARCH.
+       declared baselines:
+$(BASELINE= target_list_baselines therock | sed 's/^/         /')"
+      fi ;;
+    *)
+      die "target $TARGET has no baseline dimension; --baseline is currently supported by: therock" ;;
+  esac
+fi
+
 case "$TARGET" in
   tt-stack)
     log "building the Tenstorrent stack image from source (tt-metal + vLLM + plugin)"
@@ -36,8 +67,20 @@ case "$TARGET" in
     # into our namespace, built outside this repository.
     if [ "$ARCH" = x86_64 ]; then
       die "therock on x86_64 is publish-only (AMD's official ROCm image, retagged):
-       use: ./rvocs.sh --target therock --arch x86 --download
-       source builds are riscv64-only"
+      use: ./rvocs.sh --target therock --arch x86 --download
+      source builds are riscv64-only"
+    fi
+    if target_supports_plan therock; then
+      target_plan_preflight therock "$ARCH"
+      _combo=$(target_plan_field therock combo "$ARCH" || true)
+      _baseline=$(target_plan_field therock baseline "$ARCH" || true)
+      _exec=$(target_plan_field therock build-exec "$ARCH" || true)
+      _bimg=""
+      [ "${_exec:-host}" = builder ] && _bimg=$(target_plan_field therock builder-image "$ARCH" || true)
+      _bvers=$(target_plan_field therock baseline-versions "$ARCH" || true)
+      log "build host distro: $(host_os_id) (family $(host_os_family))$([ -n "${DISTRO:-}" ] && echo " [override: $DISTRO]" || echo " [auto-detected]")"
+      log "resolved plan: combo=${_combo:-?} baseline=${_baseline:-?} build-exec=${_exec:-host}${_bimg:+ ($_bimg)}"
+      [ -n "$_bvers" ] && log "baseline versions: $_bvers"
     fi
     log "building the ROCm/TheRock + Python stack image from source (gpu=$AMDG_GPU_ID)"
     log "expected: about 23 hours on riscv64 (TheRock ~17h + wheels ~5h + image ~50min)"

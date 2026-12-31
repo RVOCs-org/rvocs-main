@@ -20,6 +20,10 @@
 #                      RELEASES.list; with an explicit tag, pull that image
 #   --build            build from source (image or host bundle)
 #   --list-targets     print the target/action capability matrix
+#   --list-combos      print buildable platform combinations declared by vendor repos:
+#                      ARCH/BUILDER/IMAGE_OS/COMBO/SUPPORTED_BASELINES
+#   --list-baselines   print software baselines declared by vendor repos
+#                      (therock/rocm/torch/triton/vllm versions + arches)
 #
 # Targets (--target; multiple separated by / or ,):
 #   tt-host    host dependencies (tt-kmd / tt-smi / tt-flash / tt-topology / hugepages)
@@ -34,6 +38,12 @@
 # Options:
 #   --target <t>                target(s); required for install/build (--deploy is not exposed yet)
 #   --arch x86|riscv|host       target arch (default host; must match host for install/build/download)
+#   --distro <id>               explicit build-environment override (e.g. ubuntu-26.04,
+#                               fedora-45). Optional: --build auto-detects the host distro
+#                               via /etc/os-release; use this only to override it
+#   --baseline <id>             software baseline (e.g. therock-10.0-torch2.12-triton3.8-vllm0.27);
+#                               forwarded to vendors that implement the baseline dimension
+#                               (currently: therock). Default: vendor DEFAULT_BASELINE
 #   --engine vllm               inference engine (default vllm; llamacpp / sglang are
 #                               planned and rejected until implemented)
 #   --stage <stage>             forwarded to the sub-repo build (e.g. image / prep)
@@ -43,6 +53,9 @@
 #                               source (also install the build toolchain)
 #   --only <layer>              prepare a single layer (base|container|toolchain|
 #                               accelerator|device-access)
+#   -q, --quiet                 suppress the context banner (also: RVOCS_BANNER=0)
+#                               banner is shown by default only for build / prepare /
+#                               install; RVOCS_BANNER=1 forces it for any action
 #   -h, --help                  show this help
 #   -- <args...>                pass through to the sub-repo script
 #
@@ -51,6 +64,11 @@
 #   ./rvocs.sh --list-releases
 #   ./rvocs.sh --target amd --list-releases
 #   ./rvocs.sh --target therock --clone
+#   ./rvocs.sh --list-combos
+#   ./rvocs.sh --list-baselines
+#   ./rvocs.sh --target therock --arch riscv --build   # host distro auto-detected
+#   ./rvocs.sh --target therock --arch riscv --baseline therock-10.0-torch2.12-triton3.8-vllm0.27 --build
+#   ./rvocs.sh --target therock --arch riscv --distro ubuntu-26.04 --build   # explicit override
 #   ./rvocs.sh --target tt --doctor
 #   ./rvocs.sh --target tt-host --arch riscv --install
 #   ./rvocs.sh --prepare --mode deploy
@@ -80,12 +98,15 @@ usage() { _usage_text; exit 0; }
 ACTION=""
 TARGETS_RAW=""
 ARCH_RAW=""
+QUIET=0
 EXTRA=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --target)        TARGETS_RAW="${2:?--target requires an argument}"; shift 2 ;;
     --arch)          ARCH_RAW="${2:?--arch requires an argument}"; shift 2 ;;
+    --distro)        DISTRO="${2:?--distro requires an argument}"; shift 2 ;;
+    --baseline)      BASELINE="${2:?--baseline requires an argument}"; shift 2 ;;
     --engine)        RVOCS_ENGINE_RAW="${2:?--engine requires an argument}"; shift 2 ;;
     --stage)         STAGE="${2:?--stage requires an argument}"; shift 2 ;;
     --proxy)         PROXY_MODE="${2:?--proxy requires an argument}"; shift 2 ;;
@@ -93,6 +114,8 @@ while [ $# -gt 0 ]; do
     --mode)          PREPARE_MODE="${2:?--mode requires an argument}"; shift 2 ;;
     --only)          PREPARE_ONLY="${2:?--only requires an argument}"; shift 2 ;;
     --list-targets)  ACTION=list-targets; shift ;;
+    --list-combos)   ACTION=list-combos; shift ;;
+    --list-baselines) ACTION=list-baselines; shift ;;
     --list-releases) ACTION=list-releases; shift ;;
     --clone)         ACTION=clone; shift ;;
     --download)
@@ -103,6 +126,7 @@ while [ $# -gt 0 ]; do
     --version|--doctor|--install|--prepare|--build)
                      [ -n "$ACTION" ] && die "only one action allowed (already --$ACTION, got $1)"
                      ACTION="${1#--}"; shift ;;
+    -q|--quiet)      QUIET=1; shift ;;
     -h|--help)       usage ;;
     --)              shift; EXTRA=("$@"); break ;;
     *)               die "unknown argument: $1 (top-level options only; vendor options go after --, e.g. ./rvocs.sh --target therock --build -- --gpu <id>; see --help)" ;;
@@ -178,7 +202,7 @@ fi
 case "$ACTION" in
   version)
     [ -n "$TARGETS" ] || TARGETS="rvocs" ;;
-  doctor|list-targets|list-releases|clone)
+  doctor|list-targets|list-combos|list-baselines|list-releases|clone)
     [ -n "$TARGETS" ] || TARGETS="$ALL_TARGETS" ;;
   prepare)
     # cross-target host prep; --target only biases the accelerator layer
@@ -196,9 +220,68 @@ esac
 
 read -r -a TARGET_ARR <<< "$TARGETS"
 
+# --distro: explicit override of the auto-detected build-environment profile
+# (currently therock). Validate against the vendor repository's plan contract.
+if [ -n "${DISTRO:-}" ]; then
+  case "$ACTION" in
+    build|doctor|list-combos|list-baselines|version|download|install) ;;
+    *) die "--distro is not supported for --$ACTION" ;;
+  esac
+  for t in "${TARGET_ARR[@]}"; do
+    case "$t" in
+      therock|rvocs) ;;
+      *)
+        if [ "$ACTION" = build ]; then
+          die "target $t has no build-environment dimension; --distro is currently supported by: therock"
+        fi ;;
+    esac
+  done
+  if target_supports_plan therock 2>/dev/null; then
+    if ! target_plan_field therock plan-fp "$ARCH" >/dev/null 2>&1; then
+      die "distro '$DISTRO' is not supported by therock for arch $ARCH.
+       declared combinations:
+$(BASELINE= target_list_combos therock | sed 's/^/         /')"
+    fi
+  fi
+fi
+
+# --baseline: software version set (currently therock). Validated against the
+# vendor's own baseline registry; never keep a second table in main.
+if [ -n "${BASELINE:-}" ]; then
+  case "$ACTION" in
+    build|doctor|list-combos|list-baselines|version|download|install) ;;
+    *) die "--baseline is not supported for --$ACTION" ;;
+  esac
+  for t in "${TARGET_ARR[@]}"; do
+    case "$t" in
+      therock|rvocs) ;;
+      *)
+        if [ "$ACTION" = build ]; then
+          die "target $t has no baseline dimension; --baseline is currently supported by: therock"
+        fi ;;
+    esac
+  done
+  if target_supports_plan therock 2>/dev/null; then
+    case "$ACTION" in
+      list-combos|list-baselines)
+        if [ "$(BASELINE= target_list_baselines therock 2>/dev/null | awk -v id="$BASELINE" '$1==id{c++} END{print c+0}')" = 0 ]; then
+          die "unknown baseline: $BASELINE
+       declared baselines:
+$(BASELINE= target_list_baselines therock | sed 's/^/         /')"
+        fi ;;
+      *)
+        if ! target_plan_field therock baseline "$ARCH" >/dev/null 2>&1; then
+          die "baseline '$BASELINE' is not supported by therock for arch $ARCH on host $(host_os_id)${DISTRO:+ with --distro $DISTRO}.
+       declared baselines:
+$(BASELINE= target_list_baselines therock | sed 's/^/         /')"
+        fi ;;
+    esac
+  fi
+fi
+
 case "$ACTION" in
-  version|doctor|list-targets|list-releases|clone) AGGREGATE=1 ;;
-  *)                                                AGGREGATE=0 ;;
+  version|doctor|list-targets|list-combos|list-baselines|list-releases|clone) AGGREGATE=1 ;;
+  *)                                                           AGGREGATE=0 ;;
 esac
 
 # only build actions need the sub-repo entry script in place
@@ -246,12 +329,12 @@ fi
 case "$ACTION" in
   # these actions never touch the network (except an explicit download, which
   # talks to the image registry / GitHub Releases, not github.com)
-  list-targets|version|doctor|download|list-releases) : ;;
+  list-targets|list-combos|list-baselines|version|doctor|download|list-releases) : ;;
   *) resolve_proxy ;;
 esac
 
 # action scripts run as separate processes: export the facts they need
-export ARCH PROXY_MODE PROXY STAGE WORK_DIR LOG_DIR SIBLINGS_DIR
+export ARCH DISTRO BASELINE PROXY_MODE PROXY STAGE WORK_DIR LOG_DIR SIBLINGS_DIR
 export -n TARGETS 2>/dev/null || true
 export RVOCS_SIBLINGS_DIR="$SIBLINGS_DIR"
 export DOWNLOAD_REF="${DOWNLOAD_REF:-}"
@@ -263,6 +346,9 @@ export RVOCS_TARGETS_EXPLICIT="${RVOCS_TARGETS_EXPLICIT:-0}"
 if [ "$NEEDS_ENTRY" = 1 ] && [ -z "${DOWNLOAD_REF:-}" ]; then
   for t in "${TARGET_ARR[@]}"; do require_entry "$t" >/dev/null; done
   for t in "${TARGET_ARR[@]}"; do check_porting_branch "$t" "$ARCH"; done
+  # auto-detect the build host distro; fail before starting when the vendor has
+  # no profile/combo for it (unless --distro was given as an explicit override)
+  for t in "${TARGET_ARR[@]}"; do target_plan_preflight "$t" "$ARCH"; done
 fi
 
 # ---------------------------------------------------------------- plan banner
@@ -276,6 +362,9 @@ banner() {
     printf '  %-12s: %s\n' "image" "${RVOCS_REGISTRY%/}/${DOWNLOAD_REF}"
   fi
   printf '  %-12s: %s\n' "arch" "$ARCH"
+  printf '  %-12s: %s\n' "host os" "$(host_os_id) ($(host_os_family))"
+  printf '  %-12s: %s\n' "distro" "${DISTRO:-auto}"
+  [ -n "${BASELINE:-}" ] && printf '  %-12s: %s\n' "baseline" "$BASELINE"
   if [ -n "${RVOCS_ENGINE_RAW:-}" ]; then
     printf '  %-12s: %s\n' "engine" "$RVOCS_ENGINE"
   fi
@@ -298,7 +387,20 @@ banner() {
   done
   echo "============================================================"
 }
-[ "$ACTION" = list-targets ] || banner
+# Banner policy: informative/read-only commands (list/version/doctor/clone/download)
+# print their own clean output; only long-running state-changing actions show the
+# full context banner by default. Override with RVOCS_BANNER=1/0 or -q/--quiet.
+_show_banner=0
+case "${RVOCS_BANNER:-auto}" in
+  1|true|yes|on|full) _show_banner=1 ;;
+  0|false|no|off|never) _show_banner=0 ;;
+  auto|"")
+    case "$ACTION" in
+      build|prepare|install) _show_banner=1 ;;
+    esac ;;
+esac
+[ "$QUIET" = 1 ] && _show_banner=0
+[ "$_show_banner" = 1 ] && banner
 
 # ---------------------------------------------------------------- execution
 print_matrix() {
@@ -348,7 +450,7 @@ run_per_target() {
 
 case "$ACTION" in
   list-targets) print_matrix ;;
-  version|doctor|list-releases|clone) run_aggregate ;;
+  version|doctor|list-combos|list-baselines|list-releases|clone) run_aggregate ;;
   prepare)
     plog="$LOG_DIR/prepare.log"
     if ! : >>"$plog" 2>/dev/null; then warn "cannot write $plog; continuing without a log file"; plog=/dev/null; fi

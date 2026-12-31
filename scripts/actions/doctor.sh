@@ -105,6 +105,9 @@ fi
 os_name=$(os_pretty_name)
 kernel=$(uname -r)
 info "os" "$os_name"
+info "build host distro" "$(host_os_id) (package family: $(host_os_family))"
+[ -n "${DISTRO:-}" ] && info "target distro" "$DISTRO (explicit override)"
+[ -n "${BASELINE:-}" ] && info "target baseline" "$BASELINE"
 info "kernel" "$kernel"
 
 # amdgpu on riscv64 is broken before 7.0.0-31-generic: too old a kernel makes the
@@ -149,7 +152,7 @@ fi
 echo
 echo "[2/6] Base toolchain"
 for c in git curl tar; do
-  if have_cmd "$c"; then pass "$c" "$($c --version 2>/dev/null | head -n1)"; else fail "$c" "missing (apt-get install -y $c)"; fi
+  if have_cmd "$c"; then pass "$c" "$($c --version 2>/dev/null | head -n1)"; else fail "$c" "missing (install: $(pkg_hint "$c"))"; fi
 done
 
 if have_cmd docker; then
@@ -188,8 +191,37 @@ if [ "$ARCH" = riscv64 ]; then
     fi
   fi
   if [ "$AMD_SCOPE" = 1 ]; then
-    have_cmd gfortran && pass "gfortran" "$(gfortran --version | head -n1)" || note "gfortran" "missing: needed for TheRock source builds (symlink gfortran-15 to /usr/local/bin/gfortran)"
+    have_cmd gfortran && pass "gfortran" "$(gfortran --version | head -n1)" || note "gfortran" "missing: needed for TheRock source builds (install: $(pkg_hint gfortran))"
     have_cmd patchelf && pass "patchelf" "$(patchelf --version 2>/dev/null)" || note "patchelf" "missing: TheRock kpack unpacking needs a patched patchelf (see docs/QUIRKS.md)"
+    # Profile-selected source toolchain (query the vendor's resolved plan so this
+    # check follows config/distro/<id>.sh: e.g. Fedora 45 python3.14 + gcc-15).
+    if target_supports_plan therock 2>/dev/null; then
+      _plan_mode="$(target_plan_field therock mode "$ARCH" 2>/dev/null || true)"
+      if [ "$_plan_mode" = source ]; then
+        _specs=(
+          "python (profile)|$(target_plan_field therock python-bin "$ARCH" 2>/dev/null || true)"
+          "python (system/CMake)|$(target_plan_field therock system-python "$ARCH" 2>/dev/null || true)"
+          "amd-llvm C compiler|$(target_plan_field therock llvm-cc "$ARCH" 2>/dev/null || true)"
+          "amd-llvm C++ compiler|$(target_plan_field therock llvm-cxx "$ARCH" 2>/dev/null || true)"
+          "pip build C compiler|$(target_plan_field therock pip-cc "$ARCH" 2>/dev/null || true)"
+          "pip build C++ compiler|$(target_plan_field therock pip-cxx "$ARCH" 2>/dev/null || true)"
+        )
+        for _sp in "${_specs[@]}"; do
+          _lbl="${_sp%%|*}"; _bin="${_sp#*|}"
+          [ -n "$_bin" ] || continue
+          if [ -x "$_bin" ] || command -v "$_bin" >/dev/null 2>&1; then
+            pass "$_lbl" "$_bin"
+          else
+            fail "$_lbl" "missing $_bin (profile-required; install: $(pkg_hint "$(basename "$_bin")"))"
+          fi
+        done
+        if have_cmd meson; then
+          pass "meson" "$(meson --version 2>/dev/null)"
+        else
+          note "meson" "missing: needed for TheRock sysdeps (install: $(pkg_hint meson))"
+        fi
+      fi
+    fi
   fi
 else
   pass "gfortran/patchelf" "not needed outside riscv64"
@@ -249,6 +281,14 @@ for t in $CHECK_TARGETS; do
     # by design: sources are not in the repo, the build's fetch stage initializes
     # them, so this is informational rather than an action item.
     info "$t submodules" "${miss}/${subs} uninitialized (initialized by the build fetch stage)"
+  fi
+  if [ "$t" = therock ] && target_supports_plan therock; then
+    _planned="$(target_plan_available therock "$ARCH" || true)"
+    if [ -n "$_planned" ]; then
+      info "therock plan" "$_planned"
+    else
+      note "therock plan" "cannot resolve a plan for arch=$ARCH host distro=$(host_os_id)${DISTRO:+ distro=$DISTRO}${BASELINE:+ baseline=$BASELINE}: no profile/combo/baseline for this host (see --list-combos / --list-baselines; pass --distro <id> as an override)"
+    fi
   fi
 done
 
@@ -322,7 +362,8 @@ if [ "$AMD_SCOPE" = 1 ]; then
   if have_cmd dpkg-query; then
     follow=$(dpkg-query -W -f='${Version}' rvocs-kfd-p2p-follow 2>/dev/null || true)
   elif have_cmd rpm; then
-    follow=$(rpm -q --qf '%{VERSION}-%{RELEASE}' rvocs-kfd-p2p-follow 2>/dev/null || true)
+    # `rpm -q` prints "package ... is not installed" on stdout even when it fails
+    follow=$(rpm -q --qf '%{VERSION}-%{RELEASE}' rvocs-kfd-p2p-follow 2>/dev/null) || follow=""
   fi
   if [ -n "$follow" ]; then
     pass "rvocs-kernel patch" "follow $follow"
@@ -333,7 +374,11 @@ if [ "$AMD_SCOPE" = 1 ]; then
       *)           note "amdgpu module" "in-tree ($mod_path): patched module not installed for $(uname -r) -- apt install rvocs-kfd-p2p-modules-$(uname -r), then reboot" ;;
     esac
   elif [ "$amd_card" = 1 ] || [ -e /dev/kfd ]; then
-    note "rvocs-kernel patch" "not installed: R9700 direct P2P links need it -- run ./rvocs.sh --prepare"
+    if [ "$(host_os_family)" = deb ]; then
+      note "rvocs-kernel patch" "not installed: R9700 direct P2P links need it -- run ./rvocs.sh --prepare"
+    else
+      info "rvocs-kernel patch" "rvocs-kernel channel is Debian-family only; $(host_os_id) uses the inbox driver for now (no RPM channel published)"
+    fi
   else
     info "rvocs-kernel patch" "not installed (no AMD card on this host)"
   fi
@@ -353,11 +398,13 @@ fi
 # ---------------------------------------------------------------- 6. network
 echo
 echo "[6/6] Network and mirrors"
-if curl -fsSI -m 8 https://github.com >/dev/null 2>&1; then
-  pass "github.com" "direct access works (--proxy direct or auto will pick direct)"
+_gh_ok=1; curl -fsSI -m 8 https://github.com >/dev/null 2>&1 || _gh_ok=0
+_pypi_ok=1; curl -fsSL -m 8 -o /dev/null https://pypi.org/simple/pip/ 2>/dev/null || _pypi_ok=0
+if [ "$_gh_ok" = 1 ] && [ "$_pypi_ok" = 1 ]; then
+  pass "direct access" "github.com and pypi.org reachable (--proxy direct or auto will pick direct)"
 else
   # not an action item: --proxy auto already selects the mirror mode for builds
-  info "github.com" "direct access blocked; --proxy auto/cn uses gh-proxy + Tsinghua mirrors"
+  info "direct access" "github.com=$([ "$_gh_ok" = 1 ] && echo ok || echo blocked) pypi.org=$([ "$_pypi_ok" = 1 ] && echo ok || echo blocked); --proxy auto/cn uses gh-proxy + Tsinghua mirrors"
 fi
 
 # ---------------------------------------------------------------- summary

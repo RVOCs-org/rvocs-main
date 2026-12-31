@@ -21,6 +21,8 @@
 | `--download [tag]` | 下载 `RELEASES.list` 中最新版本的产物；给 tag 时直接拉该镜像（镜像架构须与宿主一致） | 给 tag 时不需要 |
 | `--build` | 从源码构建镜像或交付包（`therock` 的 x86_64 为 publish-only，会被拒绝并提示 `--download`） | 是 |
 | `--list-targets` | target × 动作 × 架构能力矩阵 | 否 |
+| `--list-combos` | 打印各厂商仓库声明的**可构建平台组合**：ARCH / BUILDER / IMAGE_OS / COMBO / SUPPORTED_BASELINES（该平台适配的基线列表），用法提示只打印一次；数据来自厂商仓库 `scripts/build.sh --list-combos`，main 不维护第二份表；可配合 `--baseline <id>` 过滤 | 否（可用 `--target` 过滤） |
+| `--list-baselines` | 打印各厂商仓库声明的**软件基线**（id / therock / rocm / torch / triton / vllm / arches / 说明）；数据来自厂商 `scripts/build.sh --list-baselines` | 否（可用 `--target` 过滤） |
 
 > `--verify` 已不作为对外动作开放；验收由子仓库构建流程内部的 `--stage verify` 完成。
 
@@ -48,12 +50,15 @@
 |---|---|---|
 | `--target <t>` | 见动作表 | 目标；`install` / `build` 必须显式给出（`--deploy` 暂未开放） |
 | `--arch <a>` | `host` | 目标架构（`x86` / `riscv` / `host`）；`install` / `build` / `download` 须与宿主一致（`--list-releases` 除外） |
+| `--distro <id>` | 自动检测宿主发行版 | 构建环境 profile 的**显式覆盖**（如 `ubuntu-26.04`、`fedora-45`）。默认不传：`--build` 通过 `/etc/os-release` 自动检测宿主 distro 并由厂商解析平台组合；仅在需要覆盖时传入。按厂商仓库的组合注册表校验后透传（当前仅 `therock` 支持该维度） |
+| `--baseline <id>` | 厂商默认基线 | 软件基线（如 `therock-10.0-torch2.12-triton3.8-vllm0.27`）；按厂商基线表校验后透传给 `--build`/`--doctor`/`--version` 等（当前仅 `therock` 支持该维度）；非法或与 arch 不兼容时提前报错并列出可用 baseline |
 | `--engine <e>` | `vllm` | 推理引擎；目前只实现 `vllm`，`llamacpp` / `sglang` 属规划，传入会明确报错 |
 | `--stage <s>` | 子仓库默认 | 透传给子仓库构建（如 `image` / `prep`） |
 | `--proxy cn\|direct\|auto` | `auto` | 网络模式 |
 | `--workdir <dir>` | `./work` | 日志与下载产物 |
 | `--mode deploy\|source` | `deploy` | `--prepare` 的范围：`deploy`（跑已发布镜像）/ `source`（额外装构建工具链） |
 | `--only <layer>` | — | 只跑 `--prepare` 的某一层（`base` / `container` / `toolchain` / `accelerator` / `device-access`） |
+| `-q, --quiet` | 不显示 | 抑制开头的上下文 banner（等价于 `RVOCS_BANNER=0`）；默认 banner 只在 `build` / `prepare` / `install` 等长耗时改状态动作显示，列表/`version`/`doctor`/`clone`/`download` 不再打印冗长的上下文块；`RVOCS_BANNER=1` 可强制任何动作显示 banner |
 | `-h, --help` | — | 显示帮助 |
 | `-- <args...>` | — | 原样透传给子仓库构建脚本 |
 
@@ -239,3 +244,58 @@ sudo apt purge tt-deps                  # 或直接走 apt（prerm 会调用 uni
 - **加速器分支选择**：`--target therock` 走 AMD 内核补丁、`--target tt-host`/`tt-stack` 走 Tenstorrent 驱动；不指定 `--target` 时按 `/dev/kfd`、`/dev/dri/renderD*`、`/dev/tenstorrent` 自动探测；
 - **不隐式重启**：内核补丁装完只提示 `reboot required`（本平台严禁 `modprobe -r amdgpu`）；
 - rvocs-kernel **不是 target**：它作为已发布的 apt 仓库被消费（`RVOCS_KERNEL_BASE_URL` 默认 GitHub Pages），不 clone、不编译。
+
+---
+
+## 11. 多维度构建：`--list-combos` / `--list-baselines` / `--distro` / `--baseline` 与厂商联动
+
+厂商仓库（当前为 `rvocs-hcs-amd`）实现了正交维度模型（arch / 构建宿主 distro /
+镜像 OS / 软件基线），并通过只读契约对外查询。参数采用**两段式选择**：
+`--combo <platform-id> --baseline <baseline-id>`（platform 形如
+`riscv64.fedora-45.ubuntu-26.04`；基线 id 形如
+`therock-10.0-torch2.12-triton3.8-vllm0.27`）。
+
+```bash
+# 查看软件基线与版本矩阵
+./rvocs.sh --list-baselines
+
+# 查看可构建组合（platform × baseline）及 USAGE（main 聚合各厂商 --list-combos）
+./rvocs.sh --list-combos
+./rvocs.sh --list-combos --baseline therock-10.0-torch2.12-triton3.8-vllm0.27
+
+# 默认不需要指定 --distro：主机为 Fedora 45 时自动检测为 fedora-45
+./rvocs.sh --target therock --arch riscv --build
+
+# 指定基线构建（未指定时使用厂商默认基线）
+./rvocs.sh --target therock --arch riscv \
+  --baseline therock-10.0-torch2.12-triton3.8-vllm0.27 --build
+
+# 显式覆盖构建环境（例如在 Ubuntu 宿主上使用 Fedora 45 builder 容器）
+./rvocs.sh --target therock --arch riscv --distro fedora-45 --build
+
+# 只读查询某组维度的 plan / tag（实际由厂商 --show-plan 生成）
+../rvocs-hcs-amd/scripts/build.sh --show-plan --arch riscv64 \
+  --combo riscv64.fedora-45.ubuntu-26.04 \
+  --baseline therock-10.0-torch2.12-triton3.8-vllm0.27 --print image-tag
+```
+
+联动规则：
+
+- **单一事实源在厂商仓库**：`config/arch|distro|image|baseline/*.sh`、`config/combos.sh`；
+  `--distro`/`--baseline` 在 main 侧只做转发前校验（调用厂商 plan / baseline 查询），
+  非法值会列出厂商声明内容并报错；
+- **宿主 distro 自动检测**：`--build` 不传 `--distro` 时由厂商按 `/etc/os-release`
+  自动解析；main 在启动前做 `target_plan_preflight`，若当前宿主没有对应 profile/combo
+  会提前失败并提示已检测到的宿主发行版、`--distro` 覆盖方式和新增 profile 指引，而不是
+  等到厂商阶段深处才报错；
+- **镜像 tag / workdir / plan-fp 不在 main 重复计算**：`image_tag_for therock` 优先查询
+  厂商 `--show-plan --print image-tag`，不可用时才退回参考组合命名；
+- **`--doctor`** 会显示构建宿主发行版/包家族（`deb`/`rpm`）与 `therock` 解析出的
+  `combo/baseline/exec/tag`，并按包家族给出安装提示；`--version` 也展示解析出的 plan；
+- **`--build` 日志** 会打印自动检测到的构建宿主 distro（或显式 override）、resolved plan
+  （combo / baseline / exec）、基线版本矩阵和输出镜像 tag；
+- **`--prepare`** 的加速器层按包家族分派：Debian 系配置 `rvocs-kernel` apt 源并安装
+  follow 包（幂等同步 keyring/sources.list）；Fedora/RHEL 系目前明确跳过并提示使用
+  inbox 驱动（RPM 通道尚未发布）；工具链层在 Fedora 45 上额外安装 `python3.14`/`gcc15`。
+
+厂商维度的完整说明见 `rvocs-hcs-amd/docs/COMBOS.md`。
